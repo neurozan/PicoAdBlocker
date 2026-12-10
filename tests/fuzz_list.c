@@ -45,10 +45,11 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
         memcpy(&key, data + i, sizeof key);
         const uint64_t hash = ((uint64_t)last << (64u - LIST_SECTOR_BITS)) |
                               (key >> LIST_SECTOR_BITS);
-        (void)list_contains_hash(image, hash);
+        (void)list_contains_hash(image, NULL, hash);
     }
 
     // The whole input as a name: any bytes, dots anywhere, any length.
-    (void)list_contains_domain_or_parent(image, (const char *)data, size);
+    (void)list_contains_domain_or_parent(image, NULL, (const char *)data,
+                                         size);
     return 0;
 }

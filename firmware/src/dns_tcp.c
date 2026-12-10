@@ -42,7 +42,11 @@ static bool s_up_written;
 static uint32_t s_deadline;
 static uint32_t s_session_end;
 static dns_forwarded_t s_query;
-static struct tcp_pcb *s_aborted; // aborted during the current callback
+// A callback must return ERR_ABRT if, and only if, its own pcb was aborted
+// during it. Other pcbs may be aborted on the way (the router connection
+// from a client callback, or the reverse), so track the callback's pcb.
+static struct tcp_pcb *s_cb_pcb;
+static bool s_cb_aborted;
 
 static uint32_t now_ms(void)
 {
@@ -72,8 +76,24 @@ static void drop(struct tcp_pcb **pcb, bool graceful)
     forget(p);
     if (!graceful || tcp_close(p) != ERR_OK) {
         tcp_abort(p);
-        s_aborted = p;
+        if (p == s_cb_pcb) {
+            s_cb_aborted = true;
+        }
     }
+}
+
+static void cb_begin(struct tcp_pcb *pcb)
+{
+    s_cb_pcb = pcb;
+    s_cb_aborted = false;
+}
+
+static err_t cb_end(void)
+{
+    const bool aborted = s_cb_aborted;
+    s_cb_pcb = NULL;
+    s_cb_aborted = false;
+    return aborted ? ERR_ABRT : ERR_OK;
 }
 
 static void end_session(bool graceful)
@@ -143,7 +163,6 @@ static void reply_received(void)
 {
     const size_t len = frame_len() - 2u;
     drop(&s_up, true);
-    dns_stats_t *stats = dns_engine_stats();
     // TC=1 over TCP leaves the client no way to retry and would skip the
     // CNAME check, so it is never relayed.
     size_t out = 0;
@@ -155,14 +174,9 @@ static void reply_received(void)
                                false, (uint32_t)(time_us_64() / 1000000u),
                                &out);
     if (result == DNS_REPLY_PASS || result == DNS_REPLY_BLOCKED) {
-        if (result == DNS_REPLY_BLOCKED) {
-            ++stats->blocked;
-        } else {
-            ++stats->replies;
-        }
         write_answer(out);
     } else {
-        ++stats->rejected_upstream;
+        ++dns_engine_stats()->rejected_upstream;
         answer_servfail();
     }
 }
@@ -172,11 +186,11 @@ static err_t on_up_recv(void *arg, struct tcp_pcb *pcb, struct pbuf *p,
 {
     (void)arg;
     (void)err;
-    s_aborted = NULL;
+    cb_begin(pcb);
     if (!p) {
         ++dns_engine_stats()->errors; // closed before the whole reply
         answer_servfail();
-        return s_aborted == pcb ? ERR_ABRT : ERR_OK;
+        return cb_end();
     }
     tcp_recved(pcb, p->tot_len);
     if (s_up_written) {
@@ -195,20 +209,20 @@ static err_t on_up_recv(void *arg, struct tcp_pcb *pcb, struct pbuf *p,
     if (s_up_written && s_have >= 2 && s_have == frame_len()) {
         reply_received();
     }
-    return s_aborted == pcb ? ERR_ABRT : ERR_OK;
+    return cb_end();
 }
 
 static err_t on_up_sent(void *arg, struct tcp_pcb *pcb, u16_t len)
 {
     (void)arg;
     (void)len;
-    s_aborted = NULL;
+    cb_begin(pcb);
     if (!s_up_written && pump(pcb)) {
         s_up_written = true;
         s_have = 0; // the reply goes into the frame now
         ++dns_engine_stats()->forwarded;
     }
-    return s_aborted == pcb ? ERR_ABRT : ERR_OK;
+    return cb_end();
 }
 
 static err_t on_up_connected(void *arg, struct tcp_pcb *pcb, err_t err)
@@ -312,13 +326,13 @@ static err_t on_client_recv(void *arg, struct tcp_pcb *pcb, struct pbuf *p,
 {
     (void)arg;
     (void)err;
-    s_aborted = NULL;
+    cb_begin(pcb);
     if (!p) {
         s_client_eof = true;
         if (s_state == T_READ) {
             end_session(true);
         }
-        return s_aborted == pcb ? ERR_ABRT : ERR_OK;
+        return cb_end();
     }
     tcp_recved(pcb, p->tot_len);
     if (s_rest) {
@@ -331,18 +345,18 @@ static err_t on_client_recv(void *arg, struct tcp_pcb *pcb, struct pbuf *p,
     } else {
         read_rest();
     }
-    return s_aborted == pcb ? ERR_ABRT : ERR_OK;
+    return cb_end();
 }
 
 static err_t on_client_sent(void *arg, struct tcp_pcb *pcb, u16_t len)
 {
     (void)arg;
     (void)len;
-    s_aborted = NULL;
+    cb_begin(pcb);
     if (s_state == T_WRITE) {
         pump_client();
     }
-    return s_aborted == pcb ? ERR_ABRT : ERR_OK;
+    return cb_end();
 }
 
 static void on_client_err(void *arg, err_t err)
@@ -381,7 +395,6 @@ void dns_tcp_poll(uint32_t now)
     if (s_state == T_IDLE || (int32_t)(now - s_deadline) < 0) {
         return;
     }
-    s_aborted = NULL;
     switch (s_state) {
     case T_READ: // idle client, or a query that never completed
         end_session(true);

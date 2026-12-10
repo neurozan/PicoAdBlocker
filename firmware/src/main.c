@@ -11,6 +11,7 @@
 #include "flash_layout.h"
 #include "hardware/watchdog.h"
 #include "http.h"
+#include "list_lookup.h"
 #include "list_verify.h"
 #include "lwip/netif.h"
 #include "net.h"
@@ -31,10 +32,11 @@ _Static_assert(sizeof WIFI_COUNTRY - 1 == 2,
 #define LOOP_MAX_SLEEP_MS 100u
 
 static unsigned s_sectors_valid;
+static uint32_t s_valid[LIST_VALID_WORDS]; // one bit per sector
 
 // Checks every sector of the list area (CRC) and counts its domains. A
-// sector that fails is still read by lookups if its header looks right;
-// phase 4 rewrites such sectors.
+// sector that fails, half-written by a power cut for example, is left out
+// of lookups until it is rewritten (phase 4).
 static void load_list(void)
 {
     const uint8_t *image = (const uint8_t *)(XIP_BASE + FLASH_LIST_OFFSET);
@@ -42,11 +44,12 @@ static void load_list(void)
     for (unsigned i = 0; i < LIST_SECTOR_COUNT; ++i) {
         const uint8_t *sector = image + (size_t)i * LIST_SECTOR_SIZE;
         if (list_sector_valid(sector, i)) {
+            s_valid[i / 32u] |= UINT32_C(1) << (i % 32u);
             ++s_sectors_valid;
             domains += list_sector_count(sector);
         }
     }
-    dns_engine_set_list(image, domains);
+    dns_engine_set_list(image, s_valid, domains);
     printf("list: %u of %u sectors valid, %lu domains\n", s_sectors_valid,
            LIST_SECTOR_COUNT, (unsigned long)domains);
 }

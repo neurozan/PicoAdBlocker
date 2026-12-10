@@ -202,10 +202,6 @@ static void on_upstream(void *arg, struct udp_pcb *pcb, struct pbuf *p,
         if (!send_to(s_clients, &slot->client, slot->client_port, s_buf,
                      out)) {
             ++stats->errors;
-        } else if (result == DNS_REPLY_BLOCKED) {
-            ++stats->blocked;
-        } else {
-            ++stats->replies;
         }
         break;
     }
@@ -229,22 +225,25 @@ void dns_server_start(void)
 {
     s_clients = udp_new_ip_type(IPADDR_TYPE_V4);
     s_upstream = udp_new_ip_type(IPADDR_TYPE_V4);
-    if (!s_clients || !s_upstream ||
-        udp_bind(s_clients, IP_ANY_TYPE, DNS_PORT) != ERR_OK) {
-        printf("dns: cannot open UDP port 53\n");
-        return;
-    }
+    bool ok = s_clients && s_upstream &&
+              udp_bind(s_clients, IP_ANY_TYPE, DNS_PORT) == ERR_OK;
     // A random source port as well as random IDs makes forged replies
     // much harder to land. Try another port if this one is taken.
-    for (unsigned attempt = 0;; ++attempt) {
+    bool bound = false;
+    for (unsigned attempt = 0; ok && !bound && attempt < 16; ++attempt) {
         const u16_t port = (u16_t)(49152u + get_rand_32() % 16384u);
-        if (udp_bind(s_upstream, IP_ANY_TYPE, port) == ERR_OK) {
-            break;
+        bound = udp_bind(s_upstream, IP_ANY_TYPE, port) == ERR_OK;
+    }
+    if (!ok || !bound) {
+        printf("dns: cannot open the UDP ports\n");
+        if (s_clients) {
+            udp_remove(s_clients);
         }
-        if (attempt == 16) {
-            printf("dns: no free port for the router\n");
-            return;
+        if (s_upstream) {
+            udp_remove(s_upstream);
         }
+        s_clients = s_upstream = NULL;
+        return;
     }
     udp_recv(s_clients, on_client, NULL);
     udp_recv(s_upstream, on_upstream, NULL);

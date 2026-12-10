@@ -67,9 +67,11 @@ typedef struct {
     bool via_cname;
 } dns_blocked_t;
 
-// The list image read in place (NULL for none) and how many domains its
-// valid sectors hold.
-void dns_engine_set_list(const uint8_t *image, uint32_t domains);
+// The list image read in place (NULL for none), its valid-sector bits
+// (see list_lookup.h; kept by the caller) and how many domains the valid
+// sectors hold.
+void dns_engine_set_list(const uint8_t *image, const uint32_t *valid,
+                         uint32_t domains);
 uint32_t dns_engine_list_domains(void);
 bool dns_engine_can_block(void); // the list or a deny rule
 
@@ -79,7 +81,11 @@ dns_action_t dns_engine_plan(uint8_t *packet, size_t len, bool tcp,
                              uint32_t now_s, dns_plan_t *plan);
 
 // Writes the local answer for a DNS_LOCAL (or failed) plan over the query.
-// Returns its length, 0 if it did not fit.
+// Returns its length, 0 if it did not fit. Counts a block.
+//
+// Counting: the engine counts queries, blocks (direct and by CNAME),
+// relayed replies and answers it could not build; the transport counts
+// forwarded queries, timeouts, rejected replies and send errors.
 size_t dns_engine_local_reply(uint8_t *packet, size_t cap, size_t len,
                               const dns_plan_t *plan);
 
@@ -87,7 +93,7 @@ dns_forwarded_t dns_engine_forwarded(const dns_plan_t *plan,
                                      uint16_t upstream_id);
 
 // Checks a reply from the router and, if a CNAME in it is blocked, turns
-// it into an NXDOMAIN. On PASS or BLOCKED, packet[0..*out_len) is ready for
+// it into an NXDOMAIN. Counts it as a reply or as blocked. On PASS or BLOCKED, packet[0..*out_len) is ready for
 // the client. `truncated` means the reply was larger than the buffer.
 dns_reply_t dns_engine_reply(uint8_t *packet, size_t cap, size_t len,
                              const dns_forwarded_t *query, bool truncated,

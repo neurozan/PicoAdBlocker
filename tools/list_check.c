@@ -146,7 +146,7 @@ static int query(const char *img_path)
     size_t len;
     while (next_name(line, sizeof line, &len)) {
         const bool blocked = len <= 253 &&
-                             list_contains_domain_or_parent(img, line, len);
+                             list_contains_domain_or_parent(img, NULL, line, len);
         putchar(blocked ? '1' : '0');
         putchar('\n');
     }

@@ -10,7 +10,9 @@
 #include <string.h>
 
 #include "dns_engine.h"
+#include "hash64.h"
 #include "list_format.h"
+#include "list_lookup.h"
 #include "rules.h"
 
 static uint8_t *s_image;
@@ -84,10 +86,13 @@ static uint16_t rcode(const uint8_t *p)
     return dns_protocol_read_u16(p + 2) & DNS_PROTOCOL_RCODE_MASK;
 }
 
+static uint32_t s_valid[LIST_VALID_WORDS];
+
 static void reset(void)
 {
     dns_engine_reset();
-    dns_engine_set_list(s_image, 1002);
+    memset(s_valid, 0xff, sizeof s_valid);
+    dns_engine_set_list(s_image, s_valid, 1002);
 }
 
 // Plans a query for name; on DNS_LOCAL writes the answer.
@@ -118,6 +123,22 @@ static void test_list_blocks_name_and_subdomains(void)
     assert(ask(p, "ads.example.com.evil", 10, &plan, &len) == DNS_FORWARD);
     assert(dns_engine_stats()->queries == 4);
     assert(dns_engine_stats()->blocked == 2);
+}
+
+// A sector that failed its CRC at boot holds nothing, even with a header
+// that looks right.
+static void test_invalid_sector_is_skipped(void)
+{
+    reset();
+    uint8_t p[512];
+    dns_plan_t plan;
+    size_t len;
+    const unsigned sector =
+        list_sector_of(hash64_name("ads.example.com", 15));
+    s_valid[sector / 32u] &= ~(UINT32_C(1) << (sector % 32u));
+    assert(ask(p, "ads.example.com", 1, &plan, &len) == DNS_FORWARD);
+    assert(ask(p, "x.tracker.test", 1, &plan, &len) == DNS_LOCAL ||
+           list_sector_of(hash64_name("tracker.test", 12)) == sector);
 }
 
 static void test_rules(void)
@@ -179,6 +200,8 @@ static void test_forward_and_cname(void)
     assert(dns_protocol_read_u16(p + 6) == 0); // no answers left
     const dns_blocked_t *e = dns_engine_recent(0);
     assert(e && strcmp(e->domain, "cdn.example.com") == 0 && e->via_cname);
+    assert(dns_engine_stats()->blocked == 1);
+    assert(dns_engine_stats()->replies == 1);
 
     // Not our reply: wrong ID, or a different question.
     assert(ask(p, "www.example.com", 7, &plan, &len) == DNS_FORWARD);
@@ -298,6 +321,7 @@ int main(int argc, char **argv)
     fclose(f);
 
     test_list_blocks_name_and_subdomains();
+    test_invalid_sector_is_skipped();
     test_rules();
     test_forward_and_cname();
     test_protection_and_pause();

@@ -23,20 +23,23 @@ typedef enum {
 
 typedef struct {
     dns_blocked_t entry;
-    uint32_t seq; // orders entries; zero marks a free slot
+    uint64_t seq; // orders entries; zero marks a free slot (never wraps)
 } recent_slot_t;
 
 static const uint8_t *s_list;
+static const uint32_t *s_list_valid;
 static uint32_t s_list_domains;
 static protection_t s_protection = PROTECTION_ON;
 static uint32_t s_pause_until; // uptime second
 static dns_stats_t s_stats;
 static recent_slot_t s_recent[DNS_RECENT_COUNT];
-static uint32_t s_recent_seq;
+static uint64_t s_recent_seq;
 
-void dns_engine_set_list(const uint8_t *image, uint32_t domains)
+void dns_engine_set_list(const uint8_t *image, const uint32_t *valid,
+                         uint32_t domains)
 {
     s_list = domains ? image : NULL;
+    s_list_valid = valid;
     s_list_domains = domains;
 }
 
@@ -62,7 +65,8 @@ static check_t check(const char *domain)
         break;
     }
     return s_list &&
-           list_contains_domain_or_parent(s_list, domain, strlen(domain))
+           list_contains_domain_or_parent(s_list, s_list_valid, domain,
+                                          strlen(domain))
         ? CHECK_BLOCKED
         : CHECK_ALLOWED;
 }
@@ -101,7 +105,7 @@ static void note_blocked(const char *domain, bool via_cname, uint32_t now_s)
 const dns_blocked_t *dns_engine_recent(size_t i)
 {
     // Walk down from the newest; fifty entries, so a scan per step is fine.
-    uint32_t newer_than = UINT32_MAX;
+    uint64_t newer_than = UINT64_MAX;
     const recent_slot_t *found = NULL;
     for (size_t step = 0; step <= i; ++step) {
         found = NULL;
@@ -317,9 +321,6 @@ dns_reply_t dns_engine_reply(uint8_t *packet, size_t cap, size_t len,
             return DNS_REPLY_MALFORMED;
         }
         blocked = scan == DNS_RESPONSE_SCAN_STOPPED;
-        if (blocked) {
-            note_blocked(question.domain, true, now_s);
-        }
     }
 
     dns_protocol_write_u16(packet, query->original_id);
@@ -343,7 +344,13 @@ dns_reply_t dns_engine_reply(uint8_t *packet, size_t cap, size_t len,
                                        DNS_PROTOCOL_FLAG_TC);
         }
     }
-    return blocked ? DNS_REPLY_BLOCKED : DNS_REPLY_PASS;
+    if (blocked) {
+        note_blocked(question.domain, true, now_s);
+        ++s_stats.blocked;
+        return DNS_REPLY_BLOCKED;
+    }
+    ++s_stats.replies;
+    return DNS_REPLY_PASS;
 }
 
 size_t dns_engine_servfail(uint8_t *packet, size_t cap,
@@ -369,6 +376,7 @@ dns_stats_t *dns_engine_stats(void)
 void dns_engine_reset(void)
 {
     s_list = NULL;
+    s_list_valid = NULL;
     s_list_domains = 0;
     s_protection = PROTECTION_ON;
     s_pause_until = 0;

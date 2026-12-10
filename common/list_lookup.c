@@ -5,12 +5,17 @@
 
 static const uint8_t k_sector_magic[4] = {'H', 'Z', 'S', 'E'};
 
-bool list_contains_hash(const uint8_t *image, uint64_t hash)
+_Static_assert(LIST_VALID_WORDS * 32u == LIST_SECTOR_COUNT,
+               "one valid bit per sector");
+
+bool list_contains_hash(const uint8_t *image, const uint32_t *valid,
+                        uint64_t hash)
 {
     const unsigned index = list_sector_of(hash);
     const uint8_t *sector = image + (size_t)index * LIST_SECTOR_SIZE;
 
-    if (sector[0] != k_sector_magic[0] || sector[1] != k_sector_magic[1] ||
+    if ((valid && !(valid[index / 32u] & (UINT32_C(1) << (index % 32u)))) ||
+        sector[0] != k_sector_magic[0] || sector[1] != k_sector_magic[1] ||
         sector[2] != k_sector_magic[2] || sector[3] != k_sector_magic[3] ||
         list_rd16(sector + 6) != index) {
         return false;
@@ -49,6 +54,7 @@ bool list_contains_hash(const uint8_t *image, uint64_t hash)
 }
 
 bool list_contains_domain_or_parent(const uint8_t *image,
+                                    const uint32_t *valid,
                                     const char *name, size_t len)
 {
     uint64_t h = HASH64_OFFSET;
@@ -58,12 +64,13 @@ bool list_contains_domain_or_parent(const uint8_t *image,
         if (name[i] == '.') {
             // h is now the hash of name[i + 1..]; test it only if that
             // parent is not a single label (a top-level domain).
-            if (dots > 0 && list_contains_hash(image, hash64_mix(h))) {
+            if (dots > 0 &&
+                list_contains_hash(image, valid, hash64_mix(h))) {
                 return true;
             }
             ++dots;
         }
         h = hash64_step(h, (uint8_t)name[i]);
     }
-    return dots > 0 && list_contains_hash(image, hash64_mix(h));
+    return dots > 0 && list_contains_hash(image, valid, hash64_mix(h));
 }
