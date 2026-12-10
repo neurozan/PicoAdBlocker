@@ -1,10 +1,8 @@
-// Minimal HTTP server on port 80 for the status page (lwIP raw TCP API).
-// One request per connection; the reply ends with the connection closed.
+// Minimal HTTP server on port 80 (lwIP raw TCP API). One request per
+// connection; web.c writes the response and the connection closes after it.
 #pragma once
 
-#include <stddef.h>
+#include "pages.h"
 
-// Renders the page for "/" into out; returns its length, or 0 on failure.
-typedef size_t (*http_render_fn)(char *out, size_t cap);
-
-void http_start(http_render_fn render_status);
+// status fills the status page when "/" is asked for.
+void http_start(void (*status)(status_info_t *info));

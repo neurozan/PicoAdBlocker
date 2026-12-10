@@ -15,7 +15,7 @@ substitui, um a um, os setores que mudaram, e pesquisa-os no sítio.
 |---|---|---|
 | 1 | Listas no GitHub: gerador, verificador, pesquisa em C, workflow diário | feito |
 | 2 | Esqueleto no Pico 2 W: Wi-Fi, DHCP, página de estado | por confirmar na placa |
-| 3 | DNS a partir da flash | |
+| 3 | DNS a partir da flash, regras locais, pausa, últimos bloqueados | por confirmar na placa |
 | 4 | Atualização automática | |
 | 5 | Acabamento | |
 
@@ -48,6 +48,38 @@ aparece no router (nome `picoadblocker`) ou no registo da porta série USB.
 
 O firmware usa a flash até 0x200000; a lista fica a partir daí (ver
 [`firmware/src/flash_layout.h`](firmware/src/flash_layout.h)).
+
+### Gravar a lista (até à fase 4)
+
+Até a placa se atualizar sozinha, a lista grava-se uma vez com o
+[picotool](https://github.com/raspberrypi/picotool), com o Pico em BOOTSEL:
+
+```
+picotool load pro.img -t bin -o 0x10200000
+picotool reboot
+```
+
+O `pro.img` (ou `mini.img`) vem do GitHub Pages deste repositório, ou
+faz-se no PC com `tools/build_list.py` a partir da lista da HaGeZi. Gravar
+o firmware depois não apaga a lista. A página de estado mostra quantos
+domínios e quantos setores válidos a placa encontrou ao arrancar.
+
+### Usar
+
+Dá ao Pico um IP fixo no router (reserva de DHCP) e põe esse IP como
+servidor de DNS no DHCP do router, ou só nos aparelhos que queres
+proteger. O Pico pergunta ao router tudo o que não bloqueia. Para testar
+a partir de um PC:
+
+```
+dig @<IP do Pico> app-measurement.com      # está na lista: NXDOMAIN
+dig @<IP do Pico> +tcp github.com          # por TCP: a resposta do router
+```
+
+A página tem os botões de pausa (5 min, 30 min, 1 h) e de desligar, e em
+`/rules` as regras locais (bloquear ou permitir um domínio e os seus
+subdomínios) e os últimos 50 nomes bloqueados. As regras e a pausa
+apagam-se ao reiniciar, como no projeto do ESP32.
 
 ## Formato da lista
 
@@ -99,7 +131,7 @@ python3 tools/build_list.py --list pro --input pro-onlydomains.txt --out site/pr
 build/list_check verify site/pro.img site/pro.man
 echo ads.example.com | build/list_check query site/pro.img
 make build/fuzz_list && build/fuzz_list -max_total_time=60   # precisa de clang
-make build/fuzz_http && build/fuzz_http -max_total_time=60
+# também: fuzz_http, fuzz_dns_protocol, fuzz_cname_chain
 ```
 
 ## Estrutura
@@ -107,7 +139,7 @@ make build/fuzz_http && build/fuzz_http -max_total_time=60
 ```
 common/      código C partilhado pelo firmware e pelas ferramentas
 tools/       gerador (Python), list_check (C) e autoteste
-tests/       testes e fuzzer
+tests/       testes e fuzzers
 firmware/    projeto Pico SDK para o Pico 2 W
 ```
 

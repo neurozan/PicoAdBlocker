@@ -5,29 +5,36 @@
 #include <string.h>
 
 #include "http_request.h"
+#include "lwip/netif.h"
 #include "lwip/tcp.h"
+#include "pico/time.h"
+#include "web.h"
 
 #define HTTP_CONNECTIONS 2
-#define HTTP_HEAD_MAX 1024
+#define HTTP_REQUEST_MAX 2048u // head and form body
+#define HTTP_RESPONSE_MAX 16384u
 #define HTTP_POLL_INTERVAL 2 // lwIP polls every 2 * 500 ms
-#define HTTP_IDLE_POLLS 10   // so a silent client is dropped after 10 s
+#define HTTP_IDLE_POLLS 10   // so a stalled client is dropped after 10 s
 
 typedef struct {
     struct tcp_pcb *pcb;
     size_t len;
     unsigned idle;
     bool replied;
-    char head[HTTP_HEAD_MAX];
+    size_t out_len;
+    size_t out_sent;
+    char in[HTTP_REQUEST_MAX];
+    char out[HTTP_RESPONSE_MAX];
 } conn_t;
 
 static conn_t s_conns[HTTP_CONNECTIONS];
-static char s_page[4096];
-static http_render_fn s_render_status;
+static void (*s_status)(status_info_t *info);
 
 static void conn_free(conn_t *c)
 {
     tcp_arg(c->pcb, NULL);
     tcp_recv(c->pcb, NULL);
+    tcp_sent(c->pcb, NULL);
     tcp_err(c->pcb, NULL);
     tcp_poll(c->pcb, NULL, 0);
     c->pcb = NULL;
@@ -53,61 +60,47 @@ static err_t conn_abort(conn_t *c)
     return ERR_ABRT;
 }
 
-static err_t reply(conn_t *c, const char *status, const char *type,
-                   const char *body, size_t body_len)
+// Queues as much of the response as lwIP takes now; the sent callback calls
+// again as the client acknowledges. Closes once everything is queued.
+static void pump(conn_t *c)
 {
-    char head[160];
-    const int n = snprintf(head, sizeof head,
-                           "HTTP/1.1 %s\r\n"
-                           "Content-Type: %s\r\n"
-                           "Content-Length: %u\r\n"
-                           "Cache-Control: no-store\r\n"
-                           "Connection: close\r\n\r\n",
-                           status, type, (unsigned)body_len);
-
-    c->replied = true;
-    if (n <= 0 || (size_t)n >= sizeof head ||
-        tcp_sndbuf(c->pcb) < (size_t)n + body_len ||
-        tcp_write(c->pcb, head, (u16_t)n,
-                  TCP_WRITE_FLAG_COPY | TCP_WRITE_FLAG_MORE) != ERR_OK ||
-        (body_len > 0 && tcp_write(c->pcb, body, (u16_t)body_len,
-                                   TCP_WRITE_FLAG_COPY) != ERR_OK)) {
-        return conn_abort(c);
+    while (c->out_sent < c->out_len) {
+        size_t n = c->out_len - c->out_sent;
+        const size_t room = tcp_sndbuf(c->pcb);
+        if (n > room) {
+            n = room;
+        }
+        if (n == 0 || tcp_write(c->pcb, c->out + c->out_sent, (u16_t)n,
+                                TCP_WRITE_FLAG_COPY) != ERR_OK) {
+            break; // no room yet
+        }
+        c->out_sent += n;
     }
     tcp_output(c->pcb);
-    conn_close(c);
+    if (c->out_sent == c->out_len) {
+        conn_close(c);
+    }
+}
+
+static err_t respond(conn_t *c, http_req_t result, const http_request_t *req)
+{
+    char ip[16] = "";
+    if (netif_default) {
+        ip4addr_ntoa_r(netif_ip4_addr(netif_default), ip, sizeof ip);
+    }
+    const web_env_t env = {
+        .local_ip = ip,
+        .now_s = (uint32_t)(time_us_64() / 1000000u),
+        .status = s_status,
+    };
+    c->replied = true;
+    c->out_len = web_handle(result, req, &env, c->out, sizeof c->out);
+    c->out_sent = 0;
+    if (c->out_len == 0) {
+        return conn_abort(c);
+    }
+    pump(c);
     return ERR_OK;
-}
-
-static err_t reply_text(conn_t *c, const char *status)
-{
-    return reply(c, status, "text/plain; charset=utf-8", status,
-                 strlen(status));
-}
-
-static err_t handle(conn_t *c)
-{
-    char path[128];
-    switch (http_parse_request(c->head, c->len, path, sizeof path)) {
-    case HTTP_REQ_INCOMPLETE:
-        return c->len < sizeof c->head
-            ? ERR_OK
-            : reply_text(c, "431 Request Header Fields Too Large");
-    case HTTP_REQ_BAD:
-        return reply_text(c, "400 Bad Request");
-    case HTTP_REQ_METHOD:
-        return reply_text(c, "405 Method Not Allowed");
-    case HTTP_REQ_GET:
-        break;
-    }
-
-    if (strcmp(path, "/") == 0) {
-        const size_t len = s_render_status(s_page, sizeof s_page);
-        return len ? reply(c, "200 OK", "text/html; charset=utf-8", s_page,
-                           len)
-                   : reply_text(c, "500 Internal Server Error");
-    }
-    return reply_text(c, "404 Not Found");
 }
 
 static err_t on_recv(void *arg, struct tcp_pcb *pcb, struct pbuf *p,
@@ -116,20 +109,41 @@ static err_t on_recv(void *arg, struct tcp_pcb *pcb, struct pbuf *p,
     conn_t *c = arg;
     (void)err;
     if (!p) {
-        conn_close(c); // the client closed its side
+        // The client closed its side. A reply still being sent finishes
+        // first (lwIP can still send after the peer's FIN).
+        if (!c->replied || c->out_sent == c->out_len) {
+            conn_close(c);
+        }
         return ERR_OK;
     }
     tcp_recved(pcb, p->tot_len);
-    if (!c->replied) {
-        const size_t room = sizeof c->head - c->len;
-        const size_t take = p->tot_len < room ? p->tot_len : room;
-        pbuf_copy_partial(p, c->head + c->len, (u16_t)take, 0);
-        c->len += take;
-        c->idle = 0;
+    if (c->replied) {
         pbuf_free(p);
-        return handle(c);
+        return ERR_OK;
     }
+
+    const size_t room = sizeof c->in - c->len;
+    const size_t take = p->tot_len < room ? p->tot_len : room;
+    pbuf_copy_partial(p, c->in + c->len, (u16_t)take, 0);
+    c->len += take;
+    c->idle = 0;
     pbuf_free(p);
+
+    http_request_t req;
+    const http_req_t result = http_parse_request(c->in, c->len, &req);
+    if (result == HTTP_REQ_INCOMPLETE && c->len < sizeof c->in) {
+        return ERR_OK;
+    }
+    return respond(c, result, &req);
+}
+
+static err_t on_sent(void *arg, struct tcp_pcb *pcb, u16_t len)
+{
+    conn_t *c = arg;
+    (void)pcb;
+    (void)len;
+    c->idle = 0;
+    pump(c);
     return ERR_OK;
 }
 
@@ -137,7 +151,7 @@ static err_t on_poll(void *arg, struct tcp_pcb *pcb)
 {
     conn_t *c = arg;
     (void)pcb;
-    if (c->replied && conn_close(c)) {
+    if (c->replied && c->out_sent == c->out_len && conn_close(c)) {
         return ERR_OK;
     }
     return ++c->idle >= HTTP_IDLE_POLLS ? conn_abort(c) : ERR_OK;
@@ -163,8 +177,10 @@ static err_t on_accept(void *arg, struct tcp_pcb *pcb, err_t err)
             c->len = 0;
             c->idle = 0;
             c->replied = false;
+            c->out_len = c->out_sent = 0;
             tcp_arg(pcb, c);
             tcp_recv(pcb, on_recv);
+            tcp_sent(pcb, on_sent);
             tcp_err(pcb, on_err);
             tcp_poll(pcb, on_poll, HTTP_POLL_INTERVAL);
             return ERR_OK;
@@ -174,9 +190,9 @@ static err_t on_accept(void *arg, struct tcp_pcb *pcb, err_t err)
     return ERR_ABRT;
 }
 
-void http_start(http_render_fn render_status)
+void http_start(void (*status)(status_info_t *info))
 {
-    s_render_status = render_status;
+    s_status = status;
     struct tcp_pcb *pcb = tcp_new_ip_type(IPADDR_TYPE_V4);
     struct tcp_pcb *server = NULL;
     if (pcb && tcp_bind(pcb, IP_ANY_TYPE, 80) == ERR_OK) {

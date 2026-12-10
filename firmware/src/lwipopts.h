@@ -7,14 +7,16 @@
 #define LWIP_NETCONN 0
 #define MEM_LIBC_MALLOC 0
 #define MEM_ALIGNMENT 4
-#define MEM_SIZE 16000
+#define MEM_SIZE 32000 // also holds replies being sent (HTTP, DNS over TCP)
 #define MEMP_NUM_TCP_SEG 32
 #define MEMP_NUM_ARP_QUEUE 10
 #define PBUF_POOL_SIZE 24
-// lwIP's default of 5 TCP connections is too few once DNS over TCP and the
-// HTTPS updater join the status page (phases 3 and 4).
+// lwIP's default of 5 TCP connections is too few with the web page, DNS
+// over TCP (client and router) and the HTTPS updater (phase 4).
 #define MEMP_NUM_TCP_PCB 16
 #define MEMP_NUM_TCP_PCB_LISTEN 4
+// DHCP, the DNS client, DNS port 53 and the socket to the router.
+#define MEMP_NUM_UDP_PCB 6
 
 #define LWIP_IPV4 1
 #define LWIP_IPV6 0
