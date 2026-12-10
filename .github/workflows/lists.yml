@@ -1,0 +1,69 @@
+# Builds the Mini and PRO lists once a day and publishes them on GitHub
+# Pages, where the boards download them:
+#   https://<user>.github.io/<repo>/{mini,pro}.{img,man}
+# Needs Settings > Pages > Source: "GitHub Actions".
+name: Lists
+
+on:
+  schedule:
+    - cron: "17 4 * * *"
+  workflow_dispatch:
+
+permissions:
+  actions: write # keep this schedule alive, see the last step
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: lists
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Compile the list code and run the tests
+        run: make test
+
+      - name: Download the HaGeZi lists
+        run: |
+          base=https://raw.githubusercontent.com/hagezi/dns-blocklists/main/wildcard
+          mkdir -p src
+          curl --fail --silent --show-error --location --retry 3 \
+            -o src/mini.txt "$base/pro.mini-onlydomains.txt"
+          curl --fail --silent --show-error --location --retry 3 \
+            -o src/pro.txt "$base/pro-onlydomains.txt"
+
+      # Any line that is not a plain domain, a header that does not match
+      # the entry count, a full sector or a lookup that disagrees with the
+      # Python reference stops here, and nothing is published.
+      - name: Build and check
+        run: |
+          for list in mini pro; do
+            python3 tools/build_list.py --list "$list" \
+              --input "src/$list.txt" --out "site/$list"
+            build/list_check verify "site/$list.img" "site/$list.man"
+            python3 tools/selftest.py --input "src/$list.txt" \
+              --img "site/$list.img"
+          done
+
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          path: site
+
+      - id: deploy
+        uses: actions/deploy-pages@v5
+
+      # GitHub turns off schedules in public repositories after 60 days
+      # without activity; re-enabling the workflow resets that clock.
+      - name: Keep the schedule enabled
+        run: gh workflow enable lists.yml --repo "$GITHUB_REPOSITORY"
+        env:
+          GH_TOKEN: ${{ github.token }}
