@@ -36,5 +36,3 @@ static inline unsigned list_sector_count(const uint8_t *sector)
 {
     return (unsigned)(sector[4] | (sector[5] << 8));
 }
-
-uint32_t list_crc32(uint32_t crc, const uint8_t *data, size_t len);

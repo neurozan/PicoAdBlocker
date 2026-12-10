@@ -2,25 +2,8 @@
 
 #include <string.h>
 
+#include "crc32.h"
 #include "list_format.h"
-
-uint32_t list_crc32(uint32_t crc, const uint8_t *data, size_t len)
-{
-    // Half-byte table: 64 bytes of constants, two lookups per byte.
-    static const uint32_t table[16] = {
-        0x00000000u, 0x1DB71064u, 0x3B6E20C8u, 0x26D930ACu,
-        0x76DC4190u, 0x6B6B51F4u, 0x4DB26158u, 0x5005713Cu,
-        0xEDB88320u, 0xF00F9344u, 0xD6D6A3E8u, 0xCB61B38Cu,
-        0x9B64C2B0u, 0x86D3D2D4u, 0xA00AE278u, 0xBDBDF21Cu,
-    };
-    crc = ~crc;
-    for (size_t i = 0; i < len; ++i) {
-        crc ^= data[i];
-        crc = (crc >> 4) ^ table[crc & 15u];
-        crc = (crc >> 4) ^ table[crc & 15u];
-    }
-    return ~crc;
-}
 
 bool list_manifest_parse(const uint8_t *buf, size_t len,
                          list_manifest_t *out)
@@ -70,7 +53,7 @@ bool list_sector_valid(const uint8_t *sector, unsigned index)
         }
     }
 
-    uint32_t crc = list_crc32(0, sector, 8);
-    crc = list_crc32(crc, entries, count * LIST_ENTRY_SIZE);
+    uint32_t crc = crc32_update(0, sector, 8);
+    crc = crc32_update(crc, entries, count * LIST_ENTRY_SIZE);
     return crc == list_rd32(sector + 8);
 }

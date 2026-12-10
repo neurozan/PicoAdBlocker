@@ -54,6 +54,16 @@ jobs:
               --img "site/$list.img"
           done
 
+      # The images are derived from HaGeZi's lists (GPL-3.0); say so next
+      # to them, with where the generator's source lives.
+      - name: Notice
+        run: |
+          cat > site/NOTICE.txt <<EOF
+          mini.* and pro.* are built from HaGeZi's DNS Blocklists
+          (https://github.com/hagezi/dns-blocklists), licensed under GPL-3.0.
+          Generator source: https://github.com/$GITHUB_REPOSITORY
+          EOF
+
       - uses: actions/upload-pages-artifact@v5
         with:
           path: site

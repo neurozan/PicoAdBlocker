@@ -1,7 +1,10 @@
-build/
-site/
-src/
+/build/
+/site/
+/src/
 __pycache__/
 crash-*
 leak-*
 timeout-*
+
+# Your Wi-Fi name and password (firmware/src/wifi_secrets.example.h)
+firmware/src/wifi_secrets.h

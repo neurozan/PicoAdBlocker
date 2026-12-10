@@ -14,10 +14,40 @@ substitui, um a um, os setores que mudaram, e pesquisa-os no sítio.
 | Fase | O quê | Estado |
 |---|---|---|
 | 1 | Listas no GitHub: gerador, verificador, pesquisa em C, workflow diário | feito |
-| 2 | Esqueleto no Pico 2 W: Wi-Fi, DHCP, página de estado | a seguir |
+| 2 | Esqueleto no Pico 2 W: Wi-Fi, DHCP, página de estado | por confirmar na placa |
 | 3 | DNS a partir da flash | |
 | 4 | Atualização automática | |
 | 5 | Acabamento | |
+
+## Instalar no Pico 2 W
+
+O firmware compila-se no teu PC, porque leva o nome e a password do Wi-Fi.
+Precisas do [Pico SDK](https://github.com/raspberrypi/pico-sdk) 2.3.1 (com
+os submódulos `cyw43-driver`, `lwip`, `mbedtls` e `tinyusb`) e do
+`arm-none-eabi-gcc`.
+
+1. Copia `firmware/src/wifi_secrets.example.h` para
+   `firmware/src/wifi_secrets.h` e preenche a rede, a password e o país.
+   Este ficheiro está no `.gitignore`, por isso nunca vai para o GitHub.
+   Um valor fora das regras (password com menos de 8 caracteres, por
+   exemplo) faz parar a compilação.
+2. Compila:
+   ```
+   cmake -S firmware -B build/firmware -G Ninja -DPICO_SDK_PATH=/caminho/pico-sdk
+   ninja -C build/firmware
+   ```
+3. Liga o Pico ao USB com o botão **BOOTSEL** carregado e copia
+   `build/firmware/picoadblocker.uf2` para a unidade que aparece.
+
+A placa liga-se por WPA2 (ou a uma rede aberta). Um router só com WPA3
+precisa do modo misto WPA2/WPA3.
+
+O LED pisca devagar enquanto a placa se liga à rede e fica aceso quando
+está ligada. A página de estado fica em `http://<IP da placa>/`; o IP
+aparece no router (nome `picoadblocker`) ou no registo da porta série USB.
+
+O firmware usa a flash até 0x200000; a lista fica a partir daí (ver
+[`firmware/src/flash_layout.h`](firmware/src/flash_layout.h)).
 
 ## Formato da lista
 
@@ -54,6 +84,9 @@ https://neurozan.github.io/PicoAdBlocker/pro.man
 Antes da primeira vez: *Settings > Pages > Build and deployment > Source:
 GitHub Actions*.
 
+As listas da HaGeZi são GPL-3.0; o workflow publica ao lado um
+`NOTICE.txt` com a origem e o endereço deste repositório.
+
 Nada é publicado se a lista tiver uma linha que não seja um domínio, se o
 número de entradas não bater com o cabeçalho, se um setor encher ou se a
 pesquisa em C discordar da referência em Python.
@@ -66,6 +99,7 @@ python3 tools/build_list.py --list pro --input pro-onlydomains.txt --out site/pr
 build/list_check verify site/pro.img site/pro.man
 echo ads.example.com | build/list_check query site/pro.img
 make build/fuzz_list && build/fuzz_list -max_total_time=60   # precisa de clang
+make build/fuzz_http && build/fuzz_http -max_total_time=60
 ```
 
 ## Estrutura
@@ -74,5 +108,11 @@ make build/fuzz_list && build/fuzz_list -max_total_time=60   # precisa de clang
 common/      código C partilhado pelo firmware e pelas ferramentas
 tools/       gerador (Python), list_check (C) e autoteste
 tests/       testes e fuzzer
-firmware/    projeto Pico SDK (fase 2)
+firmware/    projeto Pico SDK para o Pico 2 W
 ```
+
+## Licença
+
+GPL-3.0 (ver [`LICENSE`](LICENSE)), a mesma das listas
+[HaGeZi](https://github.com/hagezi/dns-blocklists) de que as imagens
+publicadas derivam.
