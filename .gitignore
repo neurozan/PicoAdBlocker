@@ -1,0 +1,8 @@
+/build/
+__pycache__/
+crash-*
+leak-*
+timeout-*
+
+# Your Wi-Fi password (see firmware/src/secrets.example.h)
+firmware/src/secrets.h
