@@ -31,14 +31,10 @@
 // Hashes and ciphers
 #define MBEDTLS_MD_C
 #define MBEDTLS_SHA256_C
-#define MBEDTLS_SHA384_C
-#define MBEDTLS_SHA512_C
+#define MBEDTLS_SHA384_C // ECDSA P-384 chains (ISRG X2, DigiCert G3, Sectigo E46)
 #define MBEDTLS_AES_C
 #define MBEDTLS_AES_FEWER_TABLES
-#define MBEDTLS_GCM_C
-#define MBEDTLS_CHACHA20_C
-#define MBEDTLS_POLY1305_C
-#define MBEDTLS_CHACHAPOLY_C
+#define MBEDTLS_GCM_C // AES-GCM: what GitHub offers every TLS 1.2 client
 #define MBEDTLS_CIPHER_C
 
 // Public keys
@@ -47,13 +43,11 @@
 // puts a 1 KiB buffer on the stack while a certificate is checked.
 #define MBEDTLS_MPI_MAX_SIZE 512
 #define MBEDTLS_RSA_C
-#define MBEDTLS_PKCS1_V15
-#define MBEDTLS_PKCS1_V21
+#define MBEDTLS_PKCS1_V15 // the roots and their chains sign with it
 #define MBEDTLS_ECP_C
 #define MBEDTLS_ECP_NIST_OPTIM
 #define MBEDTLS_ECP_DP_SECP256R1_ENABLED
 #define MBEDTLS_ECP_DP_SECP384R1_ENABLED
-#define MBEDTLS_ECP_DP_CURVE25519_ENABLED
 #define MBEDTLS_ECDH_C
 #define MBEDTLS_ECDSA_C
 #define MBEDTLS_PK_C
