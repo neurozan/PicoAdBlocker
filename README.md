@@ -145,7 +145,10 @@ build/fuzz_build -max_total_time=60
 The tests compare the board's builder
 ([`list_build.c`](common/list_build.c)) with a Python version
 ([`tests/reference.py`](tests/reference.py)), byte for byte, with the list
-cut into pieces of many sizes, as the network delivers it.
+cut into pieces of many sizes, as the network delivers it. DNS over TCP
+([`dns_tcp.c`](firmware/src/dns_tcp.c)) runs against a fake of lwIP's TCP
+API ([`tests/fake/`](tests/fake)), with the test playing both the client
+and the router.
 
 ## Layout
 

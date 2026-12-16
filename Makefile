@@ -23,6 +23,14 @@ build/test_dns_protocol: tests/test_dns_protocol.c firmware/src/dns_protocol.c $
 	$(CC) $(CFLAGS) $(SAN) -Icommon -Ifirmware/src -o $@ tests/test_dns_protocol.c \
 	    firmware/src/dns_protocol.c common/hash64.c
 
+# DNS over TCP against a fake of lwIP's TCP API (tests/fake/), with the
+# real engine.
+build/test_dns_tcp: tests/test_dns_tcp.c firmware/src/dns_tcp.c firmware/src/dns_engine.c firmware/src/dns_protocol.c tests/fake/*/*.h $(DEPS)
+	@mkdir -p build
+	$(CC) $(CFLAGS) $(SAN) -Itests/fake -Icommon -Ifirmware/src -o $@ \
+	    tests/test_dns_tcp.c firmware/src/dns_tcp.c firmware/src/dns_engine.c \
+	    firmware/src/dns_protocol.c $(COMMON)
+
 build/test_http_response: tests/test_http_response.c firmware/src/http_response.c $(DEPS)
 	@mkdir -p build
 	$(CC) $(CFLAGS) $(SAN) -Ifirmware/src -o $@ tests/test_http_response.c \
@@ -52,7 +60,8 @@ build/fuzz_cname_chain: tests/fuzz_cname_chain.c firmware/src/dns_protocol.c $(D
 	@mkdir -p build
 	$(FUZZ) -o $@ tests/fuzz_cname_chain.c firmware/src/dns_protocol.c common/hash64.c
 
-test: build/list_check build/test_engine build/test_dns_protocol build/test_http_response
+test: build/list_check build/test_engine build/test_dns_protocol build/test_http_response \
+      build/test_dns_tcp
 	python3 -m unittest discover -s tests -v
 
 fuzz: build/fuzz_list build/fuzz_build build/fuzz_http_response \

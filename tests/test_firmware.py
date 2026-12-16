@@ -25,6 +25,9 @@ class CTests(unittest.TestCase):
         # The ESP32 project's tests, unchanged.
         self.assertIn("ok", run(os.path.join(BUILD, "test_dns_protocol")))
 
+    def test_dns_tcp(self):
+        self.assertIn("ok", run(os.path.join(BUILD, "test_dns_tcp")))
+
     def test_http_response(self):
         self.assertIn("ok", run(os.path.join(BUILD, "test_http_response")))
 
