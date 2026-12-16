@@ -1,165 +1,162 @@
 # PicoAdBlocker
 
-Bloqueador de anúncios por DNS para o Raspberry Pi Pico 2 W, com as listas
-[HaGeZi](https://github.com/hagezi/dns-blocklists).
+A DNS ad blocker for the Raspberry Pi Pico 2 W, using the
+[HaGeZi](https://github.com/hagezi/dns-blocklists) lists.
 
-A placa é autónoma: descarrega a lista da HaGeZi por HTTPS ao arrancar e
-depois uma vez por dia, guarda-a na flash e responde ao DNS da tua rede.
-Não precisa do PC depois de instalada.
+The board runs on its own: it downloads the HaGeZi list over HTTPS at boot
+and then once a day, keeps it in flash and answers DNS for your network.
+No PC is needed once it is installed.
 
-## Estado
+## Status
 
-| Fase | O quê | Estado |
+| Phase | What | Status |
 |---|---|---|
-| 1 | Formato da lista, pesquisa em C | feito |
-| 2 | Pico 2 W: Wi-Fi, DHCP | por confirmar na placa |
-| 3 | DNS a partir da flash, pausa, últimos bloqueados, botão | por confirmar na placa |
-| 4 | Lista descarregada pela placa, página de estado | por confirmar na placa |
+| 1 | List format, lookup in C | done |
+| 2 | Pico 2 W: Wi-Fi, DHCP | to be confirmed on the board |
+| 3 | DNS from flash, pause, recently blocked, button | to be confirmed on the board |
+| 4 | List downloaded by the board, status page | to be confirmed on the board |
 
-## Instalar no Pico 2 W
+## Installing on the Pico 2 W
 
-O firmware compila-se no teu PC, porque leva a password do Wi-Fi.
-Precisas do [Pico SDK](https://github.com/raspberrypi/pico-sdk) 2.3.1
-(com os submódulos `cyw43-driver`, `lwip`, `mbedtls` e `tinyusb`) e do
+The firmware is built on your PC, because it carries your Wi-Fi password.
+You need the [Pico SDK](https://github.com/raspberrypi/pico-sdk) 2.3.1
+(with the `cyw43-driver`, `lwip`, `mbedtls` and `tinyusb` submodules) and
 `arm-none-eabi-gcc`.
 
-1. Copia `firmware/src/secrets.example.h` para `firmware/src/secrets.h`
-   e preenche a rede, a password e o país. O ficheiro está no
-   `.gitignore`, por isso nunca vai para o GitHub. Um valor fora das
-   regras (password com menos de 8 caracteres, país sem duas letras) faz
-   parar a compilação.
-2. Escolhe a lista em `firmware/src/config.h`: PRO (por omissão) ou PRO
+1. Copy `firmware/src/secrets.example.h` to `firmware/src/secrets.h` and
+   fill in the network, the password and the country. The file is in
+   `.gitignore`, so it never goes to GitHub. A value that breaks the rules
+   (a password shorter than 8 characters, a country that is not two
+   letters) stops the build.
+2. Pick the list in `firmware/src/config.h`: PRO (the default) or PRO
    mini.
-3. Compila:
+3. Build:
    ```
-   cmake -S firmware -B build/firmware -G Ninja -DPICO_SDK_PATH=/caminho/pico-sdk
+   cmake -S firmware -B build/firmware -G Ninja -DPICO_SDK_PATH=/path/to/pico-sdk
    ninja -C build/firmware
    ```
-4. Liga o Pico ao USB com o botão **BOOTSEL** carregado e copia
-   `build/firmware/picoadblocker.uf2` para a unidade que aparece.
+4. Plug the Pico into USB while holding the **BOOTSEL** button and copy
+   `build/firmware/picoadblocker.uf2` to the drive that appears.
 
-A placa liga-se por WPA2 (ou a uma rede aberta). Um router só com WPA3
-precisa do modo misto WPA2/WPA3.
+The board joins WPA2 networks (or open ones). A WPA3-only router needs its
+WPA2/WPA3 mixed mode.
 
-Dá ao Pico um IP fixo no router (reserva de DHCP, nome `picoadblocker`)
-e põe esse IP como servidor de DNS no DHCP do router, ou só nos aparelhos
-que queres proteger. O Pico pergunta ao router tudo o que não bloqueia.
+Give the Pico a fixed IP on the router (a DHCP reservation, name
+`picoadblocker`) and set that IP as the DNS server in the router's DHCP,
+or only on the devices you want to protect. The Pico asks the router for
+everything it does not block.
 
-O Pico só fala IPv4. Se o router anunciar também um servidor de DNS por
-IPv6 (RDNSS ou DHCPv6), os aparelhos podem usá-lo em vez do Pico, e aí
-nada é bloqueado. Desliga esse anúncio no router, ou o IPv6 na rede
-local.
+The Pico speaks IPv4 only. If the router also announces a DNS server over
+IPv6 (RDNSS or DHCPv6), devices may use it instead of the Pico, and then
+nothing is blocked. Turn that announcement off on the router, or turn off
+IPv6 on the local network.
 
-## A lista
+## The list
 
-A placa descarrega a lista de `raw.githubusercontent.com` ao arrancar,
-depois a cada 24 horas, e 10 minutos depois de uma falha (depois de um
-corte de luz a placa costuma ligar-se antes de o router ter internet).
-O certificado é verificado com as raízes que vêm no firmware (a cadeia,
-o nome do servidor e o uso do certificado); as datas não, porque a placa
-não tem relógio.
+The board downloads the list from `raw.githubusercontent.com` at boot,
+then every 24 hours, and 10 minutes after a failure (after a power cut the
+board is often up before the router has internet). The certificate is
+checked against the roots built into the firmware (the chain, the server
+name and the certificate's allowed use); its dates are not, because the
+board has no clock.
 
-A flash guarda duas cópias da lista. Uma atualização reconstrói a cópia
-que não está em uso: apaga os setores dela, um de cada vez (menos de um
-minuto, sem parar o DNS), descarrega a lista uma vez (4,8 MB) e grava
-cada nome no seu setor à medida que chega. No fim confirma o CRC de
-todos os setores e grava o cabeçalho da cópia nova, que a torna a cópia
-em uso. Até lá, e depois de uma falha ou de um corte de luz, a cópia
-antiga continua a bloquear.
+The flash holds two copies of the list. An update rebuilds the copy not in
+use: it erases that copy's sectors one at a time (under a minute, without
+stopping DNS), downloads the list once (4.8 MB) and writes each name to its
+sector as it arrives. At the end it checks the CRC of every sector and
+writes the new copy's header, which makes it the copy in use. Until then,
+and after a failure or a power cut, the old copy keeps blocking.
 
-Uma nova tentativa só volta a apagar os setores que entretanto foram
-escritos, por isso tentativas sem internet não gastam a flash. Cada setor
-é apagado uma vez a cada duas atualizações.
+A new attempt only erases again the sectors written in the meantime, so
+attempts without internet do not wear the flash. Each sector is erased
+once every two updates.
 
-Numa placa nova não bloqueia nada até a primeira atualização acabar
-(cerca de um minuto). O mesmo acontece uma vez se uma versão nova do
-firmware mudar o formato ou o lugar da lista na flash.
+A new board blocks nothing until its first update finishes (about a
+minute). The same happens once when a new firmware version changes the
+format or the place of the list in flash.
 
-## Usar
+## Using it
 
-**Página de estado:** abre `http://192.168.1.50/` (o IP da placa). É
-texto simples, só de leitura, e mostra a versão, o tempo ligado, a
-pausa, a lista (versão, domínios e setores válidos), a última atualização e a
-próxima, os contadores de DNS, o Wi-Fi, quanto da pilha (4 KiB) já foi
-usado e os últimos domínios bloqueados.
-Só responde pelo IP: aberta por um nome, pede para usares o IP (isto
-fecha a porta a páginas de fora que apontem um nome para a placa).
+**Status page:** open `http://192.168.1.50/` (the board's IP). It is plain
+text, read only, and shows the version, the uptime, the pause, the list
+(version, domains and valid sectors), the last and next update, the DNS
+counters, the Wi-Fi, how much of the stack (4 KiB) has been used and the
+recently blocked domains. It answers only by IP: opened through a name, it
+asks you to use the IP (this shuts out outside pages that point a name at
+the board).
 
-**Botão BOOTSEL:** carregar pausa o bloqueio 15 minutos; carregar outra
-vez retoma.
+**BOOTSEL button:** a press pauses blocking for 15 minutes; another press
+resumes it.
 
-**LED:** aceso, a proteger; a piscar devagar, em pausa; a piscar
-depressa, sem rede.
+**LED:** on, protecting; slow blink, paused; fast blink, no network.
 
-Para testar o bloqueio:
+To test the blocking:
 
 ```
-dig @192.168.1.50 app-measurement.com      # está na lista: NXDOMAIN
-dig @192.168.1.50 +tcp github.com          # por TCP: a resposta do router
+dig @192.168.1.50 app-measurement.com      # on the list: NXDOMAIN
+dig @192.168.1.50 +tcp github.com          # over TCP: the router's answer
 dig @192.168.1.50 +tcp +keepopen github.com A github.com AAAA
-                                           # duas perguntas, uma ligação
+                                           # two queries, one connection
 ```
 
-Por TCP a placa atende um cliente de cada vez e responde, por ordem, a
-todas as perguntas que ele enviar na mesma ligação (o glibc manda A e
-AAAA juntas). Fecha a ligação quando o cliente a fecha, ou 2 segundos
-depois da última resposta. Os clientes só usam TCP depois de uma
-resposta UDP truncada.
+Over TCP the board serves one client at a time and answers, in order, every
+query it sends on the same connection (glibc sends A and AAAA together).
+It closes the connection when the client closes it, or 2 seconds after the
+last answer. Clients only use TCP after a truncated UDP answer.
 
-A pausa, os contadores e os últimos bloqueados apagam-se ao reiniciar; a
-lista não.
+The pause, the counters and the recently blocked list are cleared on
+restart; the list is not.
 
-## Formato da lista
+## List format
 
-Os detalhes estão em [`common/list_format.h`](common/list_format.h) e
+The details are in [`common/list_format.h`](common/list_format.h) and
 [`common/list_build.h`](common/list_build.h).
 
-- **Na flash** (4 MiB): o firmware (até 756 KiB) e duas cópias de
-  1,6 MiB, cada uma com um setor de cabeçalho e 416 setores de dados de
-  4 KiB. O último setor fica livre: a gravação de um UF2 apaga-o (errata
-  RP2350-E10). Os 24 bits de cima do hash
-  de um domínio escolhem o setor; o setor guarda os 40 bits de baixo, em
-  5 bytes, pela ordem da lista, e uma pesquisa lê-os todos. Cabem 819
-  domínios por setor; se a lista crescer tanto que um setor encha, os
-  domínios a mais ficam de fora e a página diz quantos. O cabeçalho tem,
-  para cada setor, quantos domínios e um CRC-32; um setor com o CRC
-  errado fica fora das pesquisas.
-- **Hash:** FNV-1a 64 lendo o nome da direita para a esquerda, com o
-  finalizador do MurmurHash3. Uma só passagem pelo nome dá os hashes de
-  todos os domínios-pai.
-- **Linhas aceites:** um domínio por linha, com dois ou mais rótulos de
-  `a-z 0-9 - _`; o resto (comentários, linhas com mais de 255 bytes,
-  nomes mal formados) é ignorado.
+- **In flash** (4 MiB): the firmware (up to 756 KiB) and two copies of
+  1.6 MiB, each with one header sector and 416 data sectors of 4 KiB. The
+  last sector is left free: flashing a UF2 erases it (erratum RP2350-E10).
+  The top 24 bits of a domain's hash pick its sector; the sector keeps the
+  low 40 bits, in 5 bytes, in the list's order, and a lookup reads them
+  all. A sector holds up to 819 domains; if the list ever grows enough to
+  fill one, the extra domains are left out and the page says how many. The
+  header holds, for each sector, how many domains it has and a CRC-32; a
+  sector with a wrong CRC is left out of lookups.
+- **Hash:** FNV-1a 64 reading the name from right to left, with the
+  MurmurHash3 finalizer. A single pass over the name gives the hashes of
+  all its parent domains.
+- **Accepted lines:** one domain per line, with two or more labels of
+  `a-z 0-9 - _`; everything else (comments, lines longer than 255 bytes,
+  malformed names) is skipped.
 
-Com a lista de 15 de dezembro de 2026:
+With the list of 15 December 2026:
 
-| Lista | Domínios | Média por setor | Setor mais cheio |
+| List | Domains | Average per sector | Fullest sector |
 |---|---|---|---|
-| PRO | 238 408 | 573 / 819 | 643 / 819 |
+| PRO | 238,408 | 573 / 819 | 643 / 819 |
 
-## No PC
+## On the PC
 
 ```
-make test                     # testes (Python + C, com sanitizers)
-make fuzz                     # fuzzers (precisa de clang), por exemplo:
+make test                     # tests (Python + C, with sanitizers)
+make fuzz                     # fuzzers (needs clang), for example:
 build/fuzz_build -max_total_time=60
 ```
 
-Os testes comparam o construtor da placa
-([`list_build.c`](common/list_build.c)) com uma versão em Python
-([`tests/reference.py`](tests/reference.py)), byte a byte, com a lista
-cortada em pedaços de vários tamanhos, como a rede a entrega.
+The tests compare the board's builder
+([`list_build.c`](common/list_build.c)) with a Python version
+([`tests/reference.py`](tests/reference.py)), byte for byte, with the list
+cut into pieces of many sizes, as the network delivers it.
 
-## Estrutura
+## Layout
 
 ```
-common/      a lista: construção, verificação e pesquisa (C, sem SDK)
-firmware/    projeto Pico SDK para o Pico 2 W
-tests/       testes e fuzzers
+common/      the list: building, checking and lookup (C, no SDK)
+firmware/    Pico SDK project for the Pico 2 W
+tests/       tests and fuzzers
 ```
 
-## Licença
+## License
 
-GPL-3.0 (ver [`LICENSE`](LICENSE)), a mesma das listas
-[HaGeZi](https://github.com/hagezi/dns-blocklists) que a placa
-descarrega.
+GPL-3.0 (see [`LICENSE`](LICENSE)), the same as the
+[HaGeZi](https://github.com/hagezi/dns-blocklists) lists the board
+downloads.

@@ -255,6 +255,7 @@ dns_reply_t dns_engine_reply(uint8_t *packet, size_t cap, size_t len,
     // (TC), is never relayed: its records may be partial and the CNAME
     // check does not read them. The client gets the Question with TC and
     // asks again over TCP, so the reply must at least carry the Question.
+    // (dns_tcp.c refuses TC=1 before it gets here.)
     truncated = truncated || (flags & DNS_PROTOCOL_FLAG_TC) != 0;
     if (truncated && question.question_end == 0u) {
         return DNS_REPLY_REJECTED;

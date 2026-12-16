@@ -406,8 +406,8 @@ dns_response_scan_result_t dns_protocol_inspect_response(
     dns_protocol_cname_visitor_t visitor, void *ctx)
 {
     const uint16_t flags = dns_protocol_read_u16(packet + 2U);
-    // Preserve the existing correlated TC=1 passthrough contract. Such a
-    // response can be incomplete; the client retrieves it again over TCP.
+    // A TC=1 reply can be incomplete, so it is not scanned. dns_engine.c
+    // never relays one: UDP sends only the Question with TC, TCP refuses it.
     if ((flags & DNS_PROTOCOL_FLAG_TC) != 0U) {
         return DNS_RESPONSE_SCAN_OK;
     }
