@@ -16,7 +16,8 @@ typedef enum {
 } state_t;
 
 static list_build_t s_build; // about 110 KiB: a page per sector
-static uint8_t s_header[LIST_SECTOR_SIZE];
+// Written to the flash from here: word-aligned, like the builder's pages.
+static uint8_t s_header[LIST_SECTOR_SIZE] __attribute__((aligned(4)));
 static state_t s_state;
 static updater_status_t s_status;
 

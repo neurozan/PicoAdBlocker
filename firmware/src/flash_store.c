@@ -139,6 +139,8 @@ uint32_t flash_store_next_seq(void)
 bool flash_store_commit(const uint8_t *header)
 {
     const int c = target();
+    // Written now, so a later attempt erases it again if this one fails.
+    s_clean[0] &= ~UINT32_C(1);
     op(s_offset[c], header, LIST_SECTOR_SIZE);
     if (memcmp(copy(c), header, LIST_SECTOR_SIZE) != 0) {
         return false;

@@ -206,6 +206,17 @@ static void test_forward_and_cname(void)
     assert(dns_protocol_read_u16(p + 2) & DNS_PROTOCOL_FLAG_TC);
     assert(dns_protocol_read_u16(p + 6) == 0);
 
+    // Cut by the router (TC), with a CNAME to a listed name in what came:
+    // the records are dropped, not relayed.
+    len = query(p, "www.example.com", 1);
+    rlen = reply(p, len, 0x2222, "ads.example.com");
+    dns_protocol_write_u16(p + 2, dns_protocol_read_u16(p + 2) |
+                                      DNS_PROTOCOL_FLAG_TC);
+    assert(dns_engine_reply(p, 512, rlen, &q, false, 7, &out) ==
+           DNS_REPLY_PASS);
+    assert(dns_protocol_read_u16(p + 2) & DNS_PROTOCOL_FLAG_TC);
+    assert(dns_protocol_read_u16(p + 6) == 0 && out < rlen);
+
     // SERVFAIL keeps the client's ID and Question.
     out = dns_engine_servfail(p, 512, &q);
     assert(out == len && rcode(p) == 2 && dns_protocol_read_u16(p) == 0x1234);

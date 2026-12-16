@@ -251,8 +251,11 @@ dns_reply_t dns_engine_reply(uint8_t *packet, size_t cap, size_t len,
                                                 &question)) {
         return DNS_REPLY_REJECTED;
     }
-    // A cut reply must at least carry our Question before it can ask the
-    // client to retry over TCP; its records are never relayed.
+    // A reply cut short, here (too big for the buffer) or by the router
+    // (TC), is never relayed: its records may be partial and the CNAME
+    // check does not read them. The client gets the Question with TC and
+    // asks again over TCP, so the reply must at least carry the Question.
+    truncated = truncated || (flags & DNS_PROTOCOL_FLAG_TC) != 0;
     if (truncated && question.question_end == 0u) {
         return DNS_REPLY_REJECTED;
     }
