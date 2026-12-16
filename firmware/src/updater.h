@@ -4,8 +4,9 @@
 // An update rebuilds the copy of the list not in use (flash_store.h): it
 // erases its sectors, one per loop turn, so DNS keeps being answered in
 // between; downloads the list once, writing each name as it arrives
-// (common/list_build.h); then writes the header, which makes the new copy
-// the one in use. Until then the old copy answers, whatever happens.
+// (common/list_build.h); then, if every sector checks out, writes the
+// header, which makes the new copy the one in use. Until then the old copy
+// answers, whatever happens.
 #pragma once
 
 #include <stdbool.h>

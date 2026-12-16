@@ -54,23 +54,26 @@ local.
 
 A placa descarrega a lista de `raw.githubusercontent.com` ao arrancar,
 depois a cada 24 horas, e 10 minutos depois de uma falha (depois de um
-corte de luz a placa costuma ligar-se antes de o router ter internet). O certificado é
-verificado com as raízes que vêm no firmware; as datas não, porque a
-placa não tem relógio.
+corte de luz a placa costuma ligar-se antes de o router ter internet).
+O certificado é verificado com as raízes que vêm no firmware (a cadeia,
+o nome do servidor e o uso do certificado); as datas não, porque a placa
+não tem relógio.
 
 A flash guarda duas cópias da lista. Uma atualização reconstrói a cópia
 que não está em uso: apaga os setores dela, um de cada vez (menos de um
 minuto, sem parar o DNS), descarrega a lista uma vez (4,8 MB) e grava
-cada nome no seu setor à medida que chega. Uma nova tentativa só volta a
-apagar os setores que entretanto foram escritos, por isso tentativas sem
-internet não gastam a flash. No fim grava o cabeçalho da cópia nova, que
-a torna a cópia em uso. Até lá, e depois de uma falha ou de um corte de luz, a
-cópia antiga continua a bloquear. Cada setor é apagado uma vez a cada
-duas atualizações.
+cada nome no seu setor à medida que chega. No fim confirma o CRC de
+todos os setores e grava o cabeçalho da cópia nova, que a torna a cópia
+em uso. Até lá, e depois de uma falha ou de um corte de luz, a cópia
+antiga continua a bloquear.
+
+Uma nova tentativa só volta a apagar os setores que entretanto foram
+escritos, por isso tentativas sem internet não gastam a flash. Cada setor
+é apagado uma vez a cada duas atualizações.
 
 Numa placa nova não bloqueia nada até a primeira atualização acabar
-(cerca de um minuto). O mesmo acontece uma vez ao passar da 0.6 para a
-0.7, que muda o formato da lista na flash.
+(cerca de um minuto). O mesmo acontece uma vez se uma versão nova do
+firmware mudar o formato ou o lugar da lista na flash.
 
 ## Usar
 
@@ -93,10 +96,15 @@ Para testar o bloqueio:
 ```
 dig @192.168.1.50 app-measurement.com      # está na lista: NXDOMAIN
 dig @192.168.1.50 +tcp github.com          # por TCP: a resposta do router
+dig @192.168.1.50 +tcp +keepopen github.com A github.com AAAA
+                                           # duas perguntas, uma ligação
 ```
 
-Por TCP a placa responde a uma consulta por ligação e fecha-a a seguir,
-como os clientes fazem depois de uma resposta UDP truncada.
+Por TCP a placa atende um cliente de cada vez e responde, por ordem, a
+todas as perguntas que ele enviar na mesma ligação (o glibc manda A e
+AAAA juntas). Fecha a ligação quando o cliente a fecha, ou 2 segundos
+depois da última resposta. Os clientes só usam TCP depois de uma
+resposta UDP truncada.
 
 A pausa, os contadores e os últimos bloqueados apagam-se ao reiniciar; a
 lista não.
@@ -106,8 +114,10 @@ lista não.
 Os detalhes estão em [`common/list_format.h`](common/list_format.h) e
 [`common/list_build.h`](common/list_build.h).
 
-- **Na flash:** duas cópias de 1,6 MiB, cada uma com um setor de
-  cabeçalho e 416 setores de dados de 4 KiB. Os 24 bits de cima do hash
+- **Na flash** (4 MiB): o firmware (até 756 KiB) e duas cópias de
+  1,6 MiB, cada uma com um setor de cabeçalho e 416 setores de dados de
+  4 KiB. O último setor fica livre: a gravação de um UF2 apaga-o (errata
+  RP2350-E10). Os 24 bits de cima do hash
   de um domínio escolhem o setor; o setor guarda os 40 bits de baixo, em
   5 bytes, pela ordem da lista, e uma pesquisa lê-os todos. Cabem 819
   domínios por setor; se a lista crescer tanto que um setor encha, os
@@ -135,9 +145,10 @@ make fuzz                     # fuzzers (precisa de clang), por exemplo:
 build/fuzz_build -max_total_time=60
 ```
 
-Os testes comparam o construtor da placa ([`list_build.c`](common/list_build.c))
-com uma versão em Python ([`tests/reference.py`](tests/reference.py)),
-byte a byte, para vários tamanhos de memória e de pacotes.
+Os testes comparam o construtor da placa
+([`list_build.c`](common/list_build.c)) com uma versão em Python
+([`tests/reference.py`](tests/reference.py)), byte a byte, com a lista
+cortada em pedaços de vários tamanhos, como a rede a entrega.
 
 ## Estrutura
 

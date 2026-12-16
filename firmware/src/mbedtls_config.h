@@ -3,7 +3,8 @@
 // ca_roots.c.
 //
 // No clock on the board, so certificate dates are not checked
-// (MBEDTLS_HAVE_TIME_DATE is off); the chain and the host name are.
+// (MBEDTLS_HAVE_TIME_DATE is off); the chain, the host name and the use
+// the server's certificate allows (serverAuth) are.
 // Entropy comes from the RP2350's TRNG (pico_mbedtls's
 // mbedtls_hardware_poll). Memory comes from the C heap: the parsed roots
 // for good (https.c keeps its configuration), the record buffers only

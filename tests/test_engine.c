@@ -1,7 +1,7 @@
-// Tests for the DNS decisions (dns_engine.c) on the PC, against a
-// real list image. tests/test_firmware.py builds the image and runs:
+// Tests for the DNS decisions (dns_engine.c) on the PC, against a real
+// copy of the list. tests/test_firmware.py builds the copy and runs:
 //
-//   test_engine LIST.img
+//   test_engine COPY.img
 //
 // The list holds ads.example.com, tracker.test and 1000 fillers.
 #include <assert.h>

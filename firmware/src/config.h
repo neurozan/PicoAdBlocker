@@ -10,7 +10,7 @@
 
 // An update runs at boot, then once a day. After a failure it runs again
 // in 10 minutes: after a power cut the board is often up before the
-// router's internet link. A failure costs little, as most come before the
-// download (no route, DNS, TLS); a new list published mid-update is rare.
+// router's internet link. A failure costs little: most come before any data
+// (no route, DNS, TLS), and those erase nothing on the next try.
 #define UPDATE_EVERY_HOURS 24u
 #define UPDATE_RETRY_MINUTES 10u

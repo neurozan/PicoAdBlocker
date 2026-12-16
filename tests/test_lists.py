@@ -218,7 +218,7 @@ class LookupTests(unittest.TestCase):
             copy = bytearray(self.copy)
             copy[at] ^= 1
             self.assertFalse(any(blocked(bytes(copy), self.domains)), at)
-        erased = b"\xff" * ref.COPY_SIZE  # begin() erased the header
+        erased = b"\xff" * ref.COPY_SIZE  # an update erases the header first
         self.assertFalse(any(blocked(erased, self.domains)))
 
 
