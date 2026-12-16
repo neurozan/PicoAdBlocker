@@ -5,7 +5,7 @@
 #include "crc32.h"
 #include "list_format.h"
 
-bool list_header_valid(const uint8_t *copy)
+static bool header_valid(const uint8_t *copy)
 {
     if (memcmp(copy, "HZL2", 4) != 0 ||
         crc32_update(0, copy, LIST_HEADER_CRC) !=
@@ -20,18 +20,30 @@ bool list_header_valid(const uint8_t *copy)
     return true;
 }
 
-int list_newer_copy(const uint8_t *a, const uint8_t *b)
+bool list_copy_valid(const uint8_t *copy)
 {
-    const bool va = list_header_valid(a), vb = list_header_valid(b);
-    if (va && vb) {
-        return list_rd32(b + 4) > list_rd32(a + 4) ? 1 : 0;
+    if (!header_valid(copy)) {
+        return false;
     }
-    return va ? 0 : vb ? 1 : -1;
+    for (unsigned i = 0; i < LIST_SECTOR_COUNT; ++i) {
+        if (crc32_update(0, list_data(copy, i),
+                         list_count(copy, i) * LIST_ENTRY_SIZE) !=
+            list_crc(copy, i)) {
+            return false;
+        }
+    }
+    return true;
 }
 
-bool list_sector_valid(const uint8_t *copy, unsigned index)
+int list_newer_copy(const uint8_t *a, const uint8_t *b)
 {
-    return crc32_update(0, list_data(copy, index),
-                        list_count(copy, index) * LIST_ENTRY_SIZE) ==
-           list_crc(copy, index);
+    // The newer header first; the other copy is read through only if the
+    // newer one is damaged.
+    const int first = header_valid(b) &&
+                      (!header_valid(a) || list_rd32(b + 4) > list_rd32(a + 4));
+    const uint8_t *const copies[2] = {a, b};
+    if (list_copy_valid(copies[first])) {
+        return first;
+    }
+    return list_copy_valid(copies[!first]) ? !first : -1;
 }

@@ -8,7 +8,6 @@
 #include "dns_engine.h"
 #include "flash_store.h"
 #include "http_response.h"
-#include "list_format.h"
 #include "lwip/tcp.h"
 #include "net.h"
 #include "pico/cyw43_arch.h"
@@ -120,11 +119,9 @@ static void add_page(text_t *t)
             duration(a, sizeof a, left));
     }
     const uint64_t v = flash_store_version(); // 202612141130
-    add(t, "List        %s, version %04u.%04u.%04u, %lu names, "
-           "%u of %u sectors valid\n",
-        LIST_NAME, (unsigned)(v / 100000000u), (unsigned)(v / 10000u % 10000u),
-        (unsigned)(v % 10000u), (unsigned long)flash_store_domains(),
-        flash_store_valid_sectors(), LIST_SECTOR_COUNT);
+    add(t, "List        %s, version %04u.%04u.%04u, %lu names\n", LIST_NAME,
+        (unsigned)(v / 100000000u), (unsigned)(v / 10000u % 10000u),
+        (unsigned)(v % 10000u), (unsigned long)flash_store_domains());
     add_update(t, now);
 
     const dns_stats_t *s = dns_engine_stats();

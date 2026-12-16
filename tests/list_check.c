@@ -143,26 +143,21 @@ static uint8_t *read_copy(const char *path)
     return copy;
 }
 
-// As the board does: an incomplete copy blocks nothing, and a sector that
-// fails its CRC holds nothing.
+// As the board does: a copy that is not valid, incomplete or damaged,
+// blocks nothing.
 static int query(const char *path)
 {
     uint8_t *copy = read_copy(path);
     if (!copy) {
         return 1;
     }
-    uint32_t valid[LIST_VALID_WORDS] = {0};
-    for (unsigned i = 0; list_header_valid(copy) && i < LIST_SECTOR_COUNT;
-         ++i) {
-        if (list_sector_valid(copy, i)) {
-            valid[i / 32u] |= UINT32_C(1) << (i % 32u);
-        }
-    }
+    const bool valid = list_copy_valid(copy);
     char line[1024];
     size_t len;
     while (next_name(line, sizeof line, &len)) {
         const bool blocked =
-            len <= 253 && list_contains_domain_or_parent(copy, valid, line, len);
+            valid && len <= 253 &&
+            list_contains_domain_or_parent(copy, line, len);
         putchar(blocked ? '1' : '0');
         putchar('\n');
     }

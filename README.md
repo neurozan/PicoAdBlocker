@@ -63,9 +63,10 @@ board has no clock.
 The flash holds two copies of the list. An update rebuilds the copy not in
 use: it erases that copy's sectors one at a time (under a minute, without
 stopping DNS), downloads the list once (4.8 MB) and writes each name to its
-sector as it arrives. At the end it checks the CRC of every sector and
-writes the new copy's header, which makes it the copy in use. Until then,
-and after a failure or a power cut, the old copy keeps blocking.
+sector as it arrives. At the end it writes the new copy's header and
+checks it and the CRC of every sector; only then is the new copy the one
+in use. Until then, and after a failure or a power cut, the old copy keeps
+blocking.
 
 A new attempt only erases again the sectors written in the meantime, so
 attempts without internet do not wear the flash. Each sector is erased
@@ -79,7 +80,7 @@ format or the place of the list in flash.
 
 **Status page:** open `http://192.168.1.50/` (the board's IP). It is plain
 text, read only, and shows the version, the uptime, the pause, the list
-(version, domains and valid sectors), the last and next update, the DNS
+(version and domains), the last and next update, the DNS
 counters, the Wi-Fi, how much of the stack (4 KiB) has been used and the
 recently blocked domains. It answers only by IP: opened through a name, it
 asks you to use the IP (this shuts out outside pages that point a name at
@@ -119,8 +120,9 @@ The details are in [`common/list_format.h`](common/list_format.h) and
   low 40 bits, in 5 bytes, in the list's order, and a lookup reads them
   all. A sector holds up to 819 domains; if the list ever grows enough to
   fill one, the extra domains are left out and the page says how many. The
-  header holds, for each sector, how many domains it has and a CRC-32; a
-  sector with a wrong CRC is left out of lookups.
+  header holds, for each sector, how many domains it has and a CRC-32. A
+  copy is used only if its header and every sector check out; otherwise
+  the other copy is.
 - **Hash:** FNV-1a 64 reading the name from right to left, with the
   MurmurHash3 finalizer. A single pass over the name gives the hashes of
   all its parent domains.

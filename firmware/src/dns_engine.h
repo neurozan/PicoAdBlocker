@@ -73,9 +73,9 @@ typedef struct {
     char cname[DNS_PROTOCOL_MAX_NAME_TEXT + 1u];
 } dns_blocked_t;
 
-// The copy of the list in use, read in place, and its valid-sector bits (see
-// list_lookup.h), both kept by the caller. Set at boot and after updates.
-void dns_engine_set_list(const uint8_t *copy, const uint32_t *valid);
+// The copy of the list in use, valid (list_verify.h) and read in place;
+// NULL for none. Set at boot and after updates.
+void dns_engine_set_list(const uint8_t *copy);
 
 // Decides what to do with a query in packet[0..len). May edit the packet
 // (EDNS payload clamp over UDP).

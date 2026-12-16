@@ -188,15 +188,6 @@ class LookupTests(unittest.TestCase):
         cls.copy, _ = ref.build_copy([d.encode() for d in cls.domains])
         cls.listed = set(cls.domains)
 
-    def expect(self, copy, listed):
-        """Each name blocked if it or a parent is in `listed`."""
-        got = blocked(copy, self.domains)
-        for name, hit in zip(self.domains, got):
-            labels = name.split(".")
-            want = any(listed(".".join(labels[i:]))
-                       for i in range(len(labels) - 1))
-            self.assertEqual(hit, want, name)
-
     def test_lookups_match_reference(self):
         names = ref.queries(self.domains) + [
             "ADS1.Example.Com.", "com", "", "a" * 300 + ".com"]
@@ -204,17 +195,10 @@ class LookupTests(unittest.TestCase):
         self.assertEqual(blocked(self.copy, names), want)
         self.assertFalse(any(blocked(self.copy, ref.CONTROLS)))
 
-    def test_bad_sector_holds_nothing(self):
-        copy = bytearray(self.copy)
+    def test_damaged_copy_holds_nothing(self):
         bad = sector_of_name(self.domains[0])
-        copy[(1 + bad) * ref.SECTOR_SIZE] ^= 1  # its first key: CRC fails
-        got = blocked(bytes(copy), self.domains)
-        self.assertIn(False, got)
-        self.expect(bytes(copy), lambda n: n in self.listed and
-                    sector_of_name(n) != bad)
-
-    def test_incomplete_copy_holds_nothing(self):
-        for at in (0, 20, ref.HEADER_CRC):  # magic, a row, the CRC
+        # Magic, a row, the header CRC, a data sector's first key.
+        for at in (0, 20, ref.HEADER_CRC, (1 + bad) * ref.SECTOR_SIZE):
             copy = bytearray(self.copy)
             copy[at] ^= 1
             self.assertFalse(any(blocked(bytes(copy), self.domains)), at)
@@ -246,6 +230,12 @@ class PickTests(unittest.TestCase):
         broken = bytearray(new)
         broken[ref.HEADER_CRC] ^= 1
         self.assertEqual(self.pick(old, bytes(broken)), 0)
+        # The newer copy damaged in a data sector: the older one is used.
+        damaged = bytearray(new)
+        damaged[(1 + sector_of_name(names[0].decode())) * ref.SECTOR_SIZE] ^= 1
+        self.assertEqual(self.pick(old, bytes(damaged)), 0)
+        self.assertEqual(self.pick(bytes(damaged), old), 1)
+        self.assertEqual(self.pick(bytes(damaged), erased), -1)
 
 
 if __name__ == "__main__":

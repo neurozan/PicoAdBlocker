@@ -390,7 +390,6 @@ static void no_more(const struct tcp_pcb *c, size_t at)
 // ---- the list --------------------------------------------------------------
 
 static uint8_t *s_copy;
-static uint32_t s_valid[LIST_VALID_WORDS];
 
 static void write_page(unsigned sector, size_t offset,
                        const uint8_t page[LIST_BUILD_PAGE])
@@ -410,17 +409,13 @@ static void make_list(void)
     list_build_feed(&b, (const uint8_t *)text, sizeof text - 1);
     list_build_end(&b);
     list_build_header(&b, 1, s_copy);
-    for (unsigned i = 0; i < LIST_SECTOR_COUNT; ++i) {
-        if (list_sector_valid(s_copy, i)) {
-            s_valid[i / 32u] |= UINT32_C(1) << (i % 32u);
-        }
-    }
+    assert(list_copy_valid(s_copy));
 }
 
 static void reset(void)
 {
     dns_engine_reset();
-    dns_engine_set_list(s_copy, s_valid);
+    dns_engine_set_list(s_copy);
     g_sndbuf = 11680u;
     g_new_fails = false;
     g_netif.gw.addr = 0x0101a8c0u;

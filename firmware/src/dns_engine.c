@@ -14,23 +14,21 @@ typedef struct {
     uint64_t seq; // orders entries; zero marks a free slot (never wraps)
 } recent_slot_t;
 
-static const uint8_t *s_list;
-static const uint32_t *s_list_valid;
+static const uint8_t *s_list; // NULL: no list yet
 static uint32_t s_pause_until; // uptime second; filtering resumes then
 static dns_stats_t s_stats;
 static recent_slot_t s_recent[DNS_RECENT_COUNT];
 static uint64_t s_recent_seq;
 
-void dns_engine_set_list(const uint8_t *copy, const uint32_t *valid)
+void dns_engine_set_list(const uint8_t *copy)
 {
     s_list = copy;
-    s_list_valid = valid;
 }
 
 static bool listed(const char *domain)
 {
-    return list_contains_domain_or_parent(s_list, s_list_valid, domain,
-                                          strlen(domain));
+    return s_list &&
+           list_contains_domain_or_parent(s_list, domain, strlen(domain));
 }
 
 // `domain` is `zone` or a name under it.
@@ -328,7 +326,6 @@ dns_stats_t *dns_engine_stats(void)
 void dns_engine_reset(void)
 {
     s_list = NULL;
-    s_list_valid = NULL;
     s_pause_until = 0;
     memset(&s_stats, 0, sizeof s_stats);
     memset(s_recent, 0, sizeof s_recent);

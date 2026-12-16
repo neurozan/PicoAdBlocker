@@ -3,18 +3,15 @@
 #include <stdio.h>
 #include <string.h>
 
-#include "crc32.h"
 #include "dns_engine.h"
 #include "flash_layout.h"
 #include "hardware/flash.h"
 #include "list_build.h"
-#include "list_lookup.h"
 #include "list_verify.h"
 #include "pico/flash.h"
 
 static const uint32_t s_offset[2] = {FLASH_COPY_A, FLASH_COPY_B};
 static int s_active = -1; // the copy in use, -1 for none
-static uint32_t s_valid[LIST_VALID_WORDS]; // its sectors, one bit each
 // The other copy's sectors (0 is its header) known to be erased and not
 // written since. Unknown at boot, so all clear then.
 #define CLEAN_WORDS ((LIST_SECTOR_COUNT + 32u) / 32u)
@@ -31,48 +28,27 @@ static int target(void)
     return s_active == 0 ? 1 : 0;
 }
 
-// Checks every data sector of copy c (CRC) and makes it the one in use. A
-// sector that fails, written wrong for example, is left out of lookups.
+// Makes copy c, already checked valid, the one in use; -1 for none.
 static void use(int c)
 {
-    memset(s_valid, 0, sizeof s_valid);
-    if (c >= 0) {
-        for (unsigned i = 0; i < LIST_SECTOR_COUNT; ++i) {
-            if (list_sector_valid(copy(c), i)) {
-                s_valid[i / 32u] |= UINT32_C(1) << (i % 32u);
-            }
-        }
-    }
     s_active = c;
     memset(s_clean, 0, sizeof s_clean); // the other copy: unknown now
-    // With no copy, no bit is set and nothing is read.
-    dns_engine_set_list(copy(c >= 0 ? c : 0), s_valid);
+    dns_engine_set_list(c >= 0 ? copy(c) : NULL);
 }
 
 void flash_store_init(void)
 {
     use(list_newer_copy(copy(0), copy(1)));
-    printf("list: copy %c, %u of %u sectors valid, %lu domains\n",
-           s_active < 0 ? '-' : 'A' + s_active, flash_store_valid_sectors(),
-           LIST_SECTOR_COUNT, (unsigned long)flash_store_domains());
-}
-
-unsigned flash_store_valid_sectors(void)
-{
-    unsigned n = 0;
-    for (unsigned w = 0; w < LIST_VALID_WORDS; ++w) {
-        n += (unsigned)__builtin_popcount(s_valid[w]);
-    }
-    return n;
+    printf("list: copy %c, %lu domains\n",
+           s_active < 0 ? '-' : 'A' + s_active,
+           (unsigned long)flash_store_domains());
 }
 
 uint32_t flash_store_domains(void)
 {
     uint32_t n = 0;
-    for (unsigned i = 0; i < LIST_SECTOR_COUNT; ++i) {
-        if (s_valid[i / 32u] & (UINT32_C(1) << (i % 32u))) {
-            n += list_count(copy(s_active), i);
-        }
+    for (unsigned i = 0; s_active >= 0 && i < LIST_SECTOR_COUNT; ++i) {
+        n += list_count(copy(s_active), i);
     }
     return n;
 }
@@ -140,19 +116,13 @@ uint32_t flash_store_next_seq(void)
 bool flash_store_commit(const uint8_t *header)
 {
     const int c = target();
-    // Every data sector must hold what the header says before the header
-    // makes the copy complete; else the old copy stays in use.
-    for (unsigned i = 0; i < LIST_SECTOR_COUNT; ++i) {
-        if (crc32_update(0, list_data(copy(c), i),
-                         list_count(header, i) * LIST_ENTRY_SIZE) !=
-            list_crc(header, i)) {
-            return false;
-        }
-    }
     // Written now, so a later attempt erases it again if this one fails.
     s_clean[0] &= ~UINT32_C(1);
     op(s_offset[c], header, LIST_SECTOR_SIZE);
-    if (memcmp(copy(c), header, LIST_SECTOR_SIZE) != 0) {
+    // Header and every data sector as written. If any is wrong the old copy
+    // stays in use, now and after a restart (list_newer_copy skips this
+    // one), and the next update rewrites it.
+    if (!list_copy_valid(copy(c))) {
         return false;
     }
     use(c);

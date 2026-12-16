@@ -36,9 +36,6 @@ static struct altcp_tls_config *s_config;
 static struct altcp_pcb *s_pcb;
 static http_response_t s_resp;
 static uint32_t s_deadline;
-// Counts requests, so an answer from lwIP's resolver that arrives after its
-// request timed out is not taken for the next request's.
-static uintptr_t s_gen;
 // As in dns_tcp.c: a callback returns ERR_ABRT only if its own pcb was
 // aborted during it.
 static struct altcp_pcb *s_cb_pcb;
@@ -157,7 +154,10 @@ static void connect_now(void)
 static void on_dns(const char *name, const ip_addr_t *addr, void *arg)
 {
     (void)name;
-    if (!s_active || (uintptr_t)arg != s_gen) {
+    (void)arg;
+    // lwIP's resolver gives up long before the next request, so a late
+    // answer can only find this one over (timed out).
+    if (!s_active) {
         return;
     }
     if (!addr) {
@@ -172,7 +172,6 @@ static void on_dns(const char *name, const ip_addr_t *addr, void *arg)
 void https_get(const https_handler_t *h)
 {
     s_active = true;
-    ++s_gen;
     s_h = *h;
     http_response_init(&s_resp);
     progress();
@@ -183,7 +182,7 @@ void https_get(const https_handler_t *h)
     ip_addr_copy_from_ip4(router, *netif_ip4_gw(netif_default));
     dns_setserver(0, &router);
 
-    switch (dns_gethostbyname(LIST_HOST, &s_addr, on_dns, (void *)s_gen)) {
+    switch (dns_gethostbyname(LIST_HOST, &s_addr, on_dns, NULL)) {
     case ERR_OK:
         connect_now();
         break;

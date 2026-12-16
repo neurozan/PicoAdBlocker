@@ -49,13 +49,8 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
     }
     list_build_end(&b);
     list_build_header(&b, 1, s_copy);
-    if (!list_header_valid(s_copy)) {
+    if (!list_copy_valid(s_copy)) {
         abort();
-    }
-    for (unsigned i = 0; i < LIST_SECTOR_COUNT; ++i) {
-        if (!list_sector_valid(s_copy, i)) {
-            abort();
-        }
     }
     return 0;
 }
