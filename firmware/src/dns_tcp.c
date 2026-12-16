@@ -2,12 +2,15 @@
 //
 //   READ     reading a length-prefixed query from the client
 //   FORWARD  sending it to the router and reading the reply
-//   WRITE    sending the answer; then closing
+//   WRITE    sending the answer; then READ again
 //
-// One query per connection: anything the client sends after it is ignored,
-// and the connection closes once the answer is out. Clients use TCP after a
-// truncated UDP answer, one query at a time; one that sends more must ask
-// again on a new connection, which RFC 7766 requires it to handle.
+// A connection carries its queries one after another, answered in order:
+// glibc, for one, sends A and AAAA together on one connection and waits
+// for both. Bytes that come while a query is being answered wait in a
+// small buffer (queries are short; if they do not fit, the connection
+// closes after the answer under way, and the client asks again). The
+// connection closes when the client closes it, or IDLE_MS after an answer.
+// One client at a time.
 //
 // One 64 KiB frame buffer holds the query, then the reply. Everything is
 // copied into lwIP when written, so the buffer is free again at once.
@@ -26,13 +29,15 @@
 
 #define DNS_PORT 53
 #define FRAME_MAX (2u + 65535u)
-#define IDLE_MS 2000u          // to receive a whole query
+#define IDLE_MS 2000u          // to receive a whole query, or the next
 #define UPSTREAM_MS 2500u      // for the router to answer
 #define WRITE_MS 10000u        // to send an answer
 
 typedef enum { T_IDLE, T_READ, T_FORWARD, T_WRITE } state_t;
 
 static uint8_t s_frame[FRAME_MAX];
+static uint8_t s_next[512]; // client bytes that came while busy
+static size_t s_next_len;   // > sizeof s_next: some did not fit
 static state_t s_state;
 static struct tcp_pcb *s_client;
 static struct tcp_pcb *s_up;
@@ -117,27 +122,37 @@ static bool pump(struct tcp_pcb *pcb)
     return s_sent == s_out;
 }
 
-// Copies the bytes of p into the frame, up to the end of one message; any
-// further bytes are ignored. Returns true once the message is complete.
-static bool take(const struct pbuf *p)
+static bool whole(void)
 {
-    size_t off = 0;
-    size_t want = s_have < 2 ? 2 : frame_len();
-    while (off < p->tot_len && s_have < want) {
-        const size_t n = want - s_have < p->tot_len - off
-            ? want - s_have : p->tot_len - off;
-        pbuf_copy_partial(p, s_frame + s_have, (u16_t)n, (u16_t)off);
-        s_have += n;
-        off += n;
-        want = s_have < 2 ? 2 : frame_len();
-    }
     return s_have >= 2 && s_have == frame_len();
+}
+
+// Copies bytes into the frame, up to the end of one message. Returns how
+// many it took.
+static size_t take(const uint8_t *data, size_t len)
+{
+    size_t used = 0;
+    while (used < len && !whole()) {
+        const size_t want = s_have < 2 ? 2 : frame_len();
+        size_t n = want - s_have;
+        if (n > len - used) {
+            n = len - used;
+        }
+        memcpy(s_frame + s_have, data + used, n);
+        s_have += n;
+        used += n;
+    }
+    return used;
 }
 
 static void pump_client(void)
 {
     if (pump(s_client)) {
-        end_session(true); // the answer is queued: lwIP sends it, then FIN
+        // The answer is queued: lwIP sends it. Wait for the next query;
+        // dns_tcp_poll() takes one that is already waiting.
+        s_state = T_READ;
+        s_have = 0;
+        s_deadline = uptime_ms() + IDLE_MS;
     } // else on_client_sent continues
 }
 
@@ -191,10 +206,13 @@ static err_t on_up_recv(void *arg, struct tcp_pcb *pcb, struct pbuf *p,
         return cb_end();
     }
     tcp_recved(pcb, p->tot_len);
-    // The router answers only after the whole query was queued.
-    const bool complete = take(p);
+    // The router answers only after the whole query was queued; anything
+    // after its reply is ignored.
+    for (const struct pbuf *q = p; q; q = q->next) {
+        take(q->payload, q->len);
+    }
     pbuf_free(p);
-    if (complete) {
+    if (whole()) {
         reply_received();
     }
     return cb_end();
@@ -286,6 +304,36 @@ static void query_received(void)
     }
 }
 
+// Keeps client bytes for later, in order.
+static void keep(const uint8_t *data, size_t len)
+{
+    if (s_next_len + len > sizeof s_next) {
+        s_next_len = sizeof s_next + 1u; // lost: close after this answer
+    } else {
+        memcpy(s_next + s_next_len, data, len);
+        s_next_len += len;
+    }
+}
+
+// Takes the next query from the waiting bytes when one is wanted, and
+// answers it once whole.
+static void serve(void)
+{
+    if (s_state != T_READ) {
+        return;
+    }
+    if (s_next_len > sizeof s_next) {
+        end_session(true);
+        return;
+    }
+    const size_t used = take(s_next, s_next_len);
+    memmove(s_next, s_next + used, s_next_len - used);
+    s_next_len -= used;
+    if (whole()) {
+        query_received(); // one shorter than a header is dropped there
+    }
+}
+
 static err_t on_client_recv(void *arg, struct tcp_pcb *pcb, struct pbuf *p,
                             err_t err)
 {
@@ -293,19 +341,29 @@ static err_t on_client_recv(void *arg, struct tcp_pcb *pcb, struct pbuf *p,
     (void)err;
     cb_begin(pcb);
     if (!p) {
-        // Closed before the whole query came: nothing to answer. Later, the
-        // answer still goes out, then our FIN.
-        if (s_state == T_READ) {
+        // The client is done. With nothing left to answer, close; else the
+        // answers still go out, and IDLE_MS after the last, our FIN.
+        if (s_state == T_READ && s_next_len == 0) {
             end_session(true);
         }
         return cb_end();
     }
     tcp_recved(pcb, p->tot_len);
-    const bool complete = s_state == T_READ && take(p);
-    pbuf_free(p);
-    if (complete) {
-        query_received(); // one shorter than a header is dropped there
+    for (const struct pbuf *q = p; q; q = q->next) {
+        const uint8_t *data = q->payload;
+        size_t len = q->len;
+        // Straight into the frame when a query is wanted and none waits.
+        if (s_state == T_READ && s_next_len == 0 && !whole()) {
+            const size_t used = take(data, len);
+            data += used;
+            len -= used;
+        }
+        if (len > 0) {
+            keep(data, len);
+        }
     }
+    pbuf_free(p);
+    serve();
     return cb_end();
 }
 
@@ -341,6 +399,7 @@ static err_t on_accept(void *arg, struct tcp_pcb *pcb, err_t err)
     s_client = pcb;
     s_state = T_READ;
     s_have = 0;
+    s_next_len = 0;
     s_deadline = uptime_ms() + IDLE_MS;
     tcp_nagle_disable(pcb);
     tcp_recv(pcb, on_client_recv);
@@ -351,11 +410,12 @@ static err_t on_accept(void *arg, struct tcp_pcb *pcb, err_t err)
 
 void dns_tcp_poll(uint32_t now)
 {
+    serve(); // a query that came while the last one was answered
     if (s_state == T_IDLE || (int32_t)(now - s_deadline) < 0) {
         return;
     }
     switch (s_state) {
-    case T_READ: // a query that never completed
+    case T_READ: // no query, or one that never completed
         end_session(true);
         break;
     case T_FORWARD:

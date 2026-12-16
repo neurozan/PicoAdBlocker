@@ -32,8 +32,9 @@ static void join(uint32_t now_ms)
     }
     s_join_started_ms = now_ms;
     s_next_try_ms = now_ms + s_retry_ms;
-    if (s_retry_ms < RETRY_MAX_MS) {
-        s_retry_ms *= 2;
+    s_retry_ms *= 2;
+    if (s_retry_ms > RETRY_MAX_MS) {
+        s_retry_ms = RETRY_MAX_MS;
     }
 }
 

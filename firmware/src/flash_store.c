@@ -3,6 +3,7 @@
 #include <stdio.h>
 #include <string.h>
 
+#include "crc32.h"
 #include "dns_engine.h"
 #include "flash_layout.h"
 #include "hardware/flash.h"
@@ -139,6 +140,15 @@ uint32_t flash_store_next_seq(void)
 bool flash_store_commit(const uint8_t *header)
 {
     const int c = target();
+    // Every data sector must hold what the header says before the header
+    // makes the copy complete; else the old copy stays in use.
+    for (unsigned i = 0; i < LIST_SECTOR_COUNT; ++i) {
+        if (crc32_update(0, list_data(copy(c), i),
+                         list_count(header, i) * LIST_ENTRY_SIZE) !=
+            list_crc(header, i)) {
+            return false;
+        }
+    }
     // Written now, so a later attempt erases it again if this one fails.
     s_clean[0] &= ~UINT32_C(1);
     op(s_offset[c], header, LIST_SECTOR_SIZE);

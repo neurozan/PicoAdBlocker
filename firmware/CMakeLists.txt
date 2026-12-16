@@ -68,5 +68,5 @@ pico_add_extra_outputs(picoadblocker)
 # The firmware must end where the list begins (src/flash_layout.h).
 add_custom_command(TARGET picoadblocker POST_BUILD
     COMMAND ${CMAKE_COMMAND} -DBIN=$<TARGET_FILE_DIR:picoadblocker>/picoadblocker.bin
-            -DMAX=0x0BE000 -P ${CMAKE_CURRENT_LIST_DIR}/check_size.cmake
+            -DMAX=0x0BD000 -P ${CMAKE_CURRENT_LIST_DIR}/check_size.cmake
     VERBATIM)

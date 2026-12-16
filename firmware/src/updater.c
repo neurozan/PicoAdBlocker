@@ -58,7 +58,7 @@ static void on_done(void *ctx, https_result_t result)
     if (flash_store_commit(s_header)) {
         finish(true, "ok");
     } else {
-        finish(false, "the flash did not take the header");
+        finish(false, "the flash did not take the list");
     }
 }
 

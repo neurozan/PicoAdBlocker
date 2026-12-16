@@ -45,6 +45,11 @@ Dá ao Pico um IP fixo no router (reserva de DHCP, nome `picoadblocker`)
 e põe esse IP como servidor de DNS no DHCP do router, ou só nos aparelhos
 que queres proteger. O Pico pergunta ao router tudo o que não bloqueia.
 
+O Pico só fala IPv4. Se o router anunciar também um servidor de DNS por
+IPv6 (RDNSS ou DHCPv6), os aparelhos podem usá-lo em vez do Pico, e aí
+nada é bloqueado. Desliga esse anúncio no router, ou o IPv6 na rede
+local.
+
 ## A lista
 
 A placa descarrega a lista de `raw.githubusercontent.com` ao arrancar,
@@ -54,8 +59,8 @@ verificado com as raízes que vêm no firmware; as datas não, porque a
 placa não tem relógio.
 
 A flash guarda duas cópias da lista. Uma atualização reconstrói a cópia
-que não está em uso: apaga os setores dela, um de cada vez (uns 20
-segundos, sem parar o DNS), descarrega a lista uma vez (4,8 MB) e grava
+que não está em uso: apaga os setores dela, um de cada vez (menos de um
+minuto, sem parar o DNS), descarrega a lista uma vez (4,8 MB) e grava
 cada nome no seu setor à medida que chega. Uma nova tentativa só volta a
 apagar os setores que entretanto foram escritos, por isso tentativas sem
 internet não gastam a flash. No fim grava o cabeçalho da cópia nova, que

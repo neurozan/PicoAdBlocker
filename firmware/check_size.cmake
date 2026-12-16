@@ -1,4 +1,4 @@
-# cmake -DBIN=file.bin -DMAX=0x0BE000 -P check_size.cmake
+# cmake -DBIN=file.bin -DMAX=0x0BD000 -P check_size.cmake
 file(SIZE "${BIN}" size)
 math(EXPR max "${MAX}")
 math(EXPR percent "100 * ${size} / ${max}")
