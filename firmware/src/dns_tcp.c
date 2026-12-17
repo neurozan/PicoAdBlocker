@@ -316,21 +316,23 @@ static void keep(const uint8_t *data, size_t len)
 }
 
 // Takes the next query from the waiting bytes when one is wanted, and
-// answers it once whole.
+// answers it once whole. After bytes were lost, a query already whole is
+// still answered; then the connection closes.
 static void serve(void)
 {
     if (s_state != T_READ) {
         return;
     }
-    if (s_next_len > sizeof s_next) {
-        end_session(true);
-        return;
+    const bool lost = s_next_len > sizeof s_next;
+    if (!lost) {
+        const size_t used = take(s_next, s_next_len);
+        memmove(s_next, s_next + used, s_next_len - used);
+        s_next_len -= used;
     }
-    const size_t used = take(s_next, s_next_len);
-    memmove(s_next, s_next + used, s_next_len - used);
-    s_next_len -= used;
     if (whole()) {
         query_received(); // one shorter than a header is dropped there
+    } else if (lost) {
+        end_session(true);
     }
 }
 

@@ -41,11 +41,11 @@ target_compile_options(picoadblocker PRIVATE -Wall -Wextra -Werror)
 target_compile_definitions(picoadblocker PRIVATE
     PICOADBLOCKER_VERSION="${PICOADBLOCKER_VERSION}"
     CYW43_HOST_NAME="picoadblocker"
-    # The whole 4 KiB scratch bank for the core 0 stack, with an MPU guard
-    # below it: an overflow faults (and the watchdog restarts) instead of
-    # silently overwriting memory.
+    # The 4 KiB scratch bank Y for the core 0 stack. Bank X below it is the
+    # core 1 stack, which never runs: main() moves the stack limit to its
+    # bottom, for 8 KiB with a guard (PICO_USE_STACK_GUARDS would put the
+    # guard at 4 KiB).
     PICO_STACK_SIZE=0x1000
-    PICO_USE_STACK_GUARDS=1
     # Core 1 never runs, so writing the flash only has to stop interrupts.
     PICO_FLASH_ASSUME_CORE1_SAFE=1
 )

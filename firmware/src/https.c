@@ -111,7 +111,7 @@ static void on_err(void *arg, err_t err)
 {
     (void)arg;
     (void)err;
-    s_pcb = NULL; // lwIP has freed it
+    s_pcb = NULL; // lwIP frees it: already, or (a failed handshake) on return
     finish(HTTPS_CONNECT_FAILED);
 }
 

@@ -76,8 +76,8 @@ void updater_poll(uint32_t now_ms)
         }
         break;
     case ERASING:
-        // A sector per turn, so DNS is answered in between; none at all if
-        // the last attempt left them erased.
+        // A sector per turn, so DNS is answered in between; one already
+        // blank (the last attempt left it erased) is only read.
         if (!flash_store_erase_next()) {
             list_build_begin(&s_build, flash_store_write);
             s_state = DOWNLOADING;

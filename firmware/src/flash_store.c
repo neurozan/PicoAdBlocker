@@ -12,10 +12,7 @@
 
 static const uint32_t s_offset[2] = {FLASH_COPY_A, FLASH_COPY_B};
 static int s_active = -1; // the copy in use, -1 for none
-// The other copy's sectors (0 is its header) known to be erased and not
-// written since. Unknown at boot, so all clear then.
-#define CLEAN_WORDS ((LIST_SECTOR_COUNT + 32u) / 32u)
-static uint32_t s_clean[CLEAN_WORDS];
+static unsigned s_erase;   // the next sector erase_next() looks at
 
 static const uint8_t *copy(int c)
 {
@@ -32,7 +29,7 @@ static int target(void)
 static void use(int c)
 {
     s_active = c;
-    memset(s_clean, 0, sizeof s_clean); // the other copy: unknown now
+    s_erase = 0;
     dns_engine_set_list(c >= 0 ? copy(c) : NULL);
 }
 
@@ -42,6 +39,11 @@ void flash_store_init(void)
     printf("list: copy %c, %lu domains\n",
            s_active < 0 ? '-' : 'A' + s_active,
            (unsigned long)flash_store_domains());
+}
+
+bool flash_store_has_list(void)
+{
+    return s_active >= 0;
 }
 
 uint32_t flash_store_domains(void)
@@ -84,17 +86,28 @@ static void op(uint32_t offset, const uint8_t *data, size_t len)
     (void)flash_safe_execute(run_op, &args, UINT32_MAX);
 }
 
-bool flash_store_erase_next(void)
+// True if every byte of the sector reads 0xFF, as an erase leaves it.
+static bool blank(const uint8_t *sector)
 {
-    for (unsigned i = 0; i <= LIST_SECTOR_COUNT; ++i) {
-        const uint32_t bit = UINT32_C(1) << (i % 32u);
-        if (!(s_clean[i / 32u] & bit)) {
-            op(s_offset[target()] + i * LIST_SECTOR_SIZE, NULL, 0);
-            s_clean[i / 32u] |= bit;
-            return true;
+    for (unsigned i = 0; i < LIST_SECTOR_SIZE; ++i) {
+        if (sector[i] != 0xFFu) {
+            return false;
         }
     }
-    return false;
+    return true;
+}
+
+bool flash_store_erase_next(void)
+{
+    if (s_erase > LIST_SECTOR_COUNT) {
+        s_erase = 0; // done; the next update starts over
+        return false;
+    }
+    const uint32_t at = s_erase++ * LIST_SECTOR_SIZE;
+    if (!blank(copy(target()) + at)) {
+        op(s_offset[target()] + at, NULL, 0);
+    }
+    return true;
 }
 
 _Static_assert(LIST_BUILD_PAGE == FLASH_PAGE_SIZE, "the builder fills pages");
@@ -102,10 +115,9 @@ _Static_assert(LIST_BUILD_PAGE == FLASH_PAGE_SIZE, "the builder fills pages");
 void flash_store_write(unsigned sector, size_t offset,
                        const uint8_t page[LIST_BUILD_PAGE])
 {
-    const unsigned i = 1u + sector;
-    s_clean[i / 32u] &= ~(UINT32_C(1) << (i % 32u));
-    op(s_offset[target()] + i * LIST_SECTOR_SIZE + (uint32_t)offset, page,
-       LIST_BUILD_PAGE);
+    op(s_offset[target()] + (1u + sector) * LIST_SECTOR_SIZE +
+           (uint32_t)offset,
+       page, LIST_BUILD_PAGE);
 }
 
 uint32_t flash_store_next_seq(void)
@@ -116,8 +128,6 @@ uint32_t flash_store_next_seq(void)
 bool flash_store_commit(const uint8_t *header)
 {
     const int c = target();
-    // Written now, so a later attempt erases it again if this one fails.
-    s_clean[0] &= ~UINT32_C(1);
     op(s_offset[c], header, LIST_SECTOR_SIZE);
     // Header and every data sector as written. If any is wrong the old copy
     // stays in use, now and after a restart (list_newer_copy skips this

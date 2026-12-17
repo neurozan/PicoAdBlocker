@@ -8,7 +8,7 @@
 //
 //   LED on            protecting
 //   LED slow blink    paused (press BOOTSEL to pause 15 min or resume)
-//   LED fast blink    not on the network
+//   LED fast blink    not on the network, or no list yet
 #include <stdio.h>
 
 #include "button.h"
@@ -69,7 +69,7 @@ static void led_poll(uint32_t now_ms)
 {
     static int shown = -1;
     int on;
-    if (!net_is_up()) {
+    if (!net_is_up() || !flash_store_has_list()) {
         on = (int)(now_ms / 150u % 2u);
     } else if (dns_engine_pause_left(uptime_s()) != 0) {
         on = (int)(now_ms / 1000u % 2u);
@@ -82,8 +82,15 @@ static void led_poll(uint32_t now_ms)
     }
 }
 
+// From the linker: the bottom of scratch bank X, the 8 KiB stack's end.
+extern uint8_t __StackLimit[];
+
 int main(void)
 {
+    // Core 1 never runs, so its bank joins the stack. Past this limit the
+    // core faults (and the watchdog restarts the board) instead of
+    // overwriting memory.
+    __asm volatile("msr msplim, %0" : : "r"(__StackLimit));
     stdio_init_all();
     watchdog_enable(WATCHDOG_MS, true);
     printf("PicoAdBlocker %s\n", PICOADBLOCKER_VERSION);

@@ -19,12 +19,11 @@
 #define HEAD_MAX 2048u      // of the request; the rest is not read
 #define TIMEOUT_POLLS 10u   // lwIP polls every 0.5 s: 5 s in all
 
-// The stack: 4 KiB, with a guard at the bottom that faults (and the
-// watchdog restarts the board) if it is ever reached. The deepest call is a
-// certificate check of the list download, inside lwIP inside the Wi-Fi
-// driver; the page shows how deep the stack has been, from a pattern
-// web_start() leaves in the part not yet used.
-extern uint8_t __StackBottom[], __StackTop[];
+// The stack: 8 KiB, both scratch banks, with a guard at the bottom set in
+// main(). The deepest call is a certificate check of the list download,
+// inside lwIP inside the Wi-Fi driver; the page shows how deep the stack
+// has been, from a pattern web_start() leaves in the part not yet used.
+extern uint8_t __StackLimit[], __StackTop[];
 #define STACK_PATTERN 0xA5u
 #define STACK_SKIP 64u // the guard and a margin
 
@@ -112,7 +111,9 @@ static void add_page(text_t *t)
         duration(a, sizeof a, now));
 
     const uint32_t left = dns_engine_pause_left(now);
-    if (left == 0) {
+    if (!flash_store_has_list()) {
+        add(t, "Protection  off: no list yet\n");
+    } else if (left == 0) {
         add(t, "Protection  on\n");
     } else {
         add(t, "Protection  paused, %s left (BOOTSEL resumes)\n",
@@ -136,12 +137,12 @@ static void add_page(text_t *t)
         (long)net_rssi(), ip4addr_ntoa_r(netif_ip4_addr(nif), a, sizeof a),
         ip4addr_ntoa_r(netif_ip4_gw(nif), b, sizeof b));
 
-    const uint8_t *low = __StackBottom + STACK_SKIP;
+    const uint8_t *low = __StackLimit + STACK_SKIP;
     while (*low == STACK_PATTERN) {
         ++low;
     }
     add(t, "Stack       at most %u of %u bytes used\n\n",
-        (unsigned)(__StackTop - low), (unsigned)(__StackTop - __StackBottom));
+        (unsigned)(__StackTop - low), (unsigned)(__StackTop - __StackLimit));
 
     add(t, "Recently blocked, newest first\n");
     const dns_blocked_t *e = dns_engine_recent(0);
@@ -299,7 +300,7 @@ static err_t on_accept(void *arg, struct tcp_pcb *pcb, err_t err)
 void web_start(void)
 {
     // Called from main(), near the top of the stack.
-    for (uint8_t *p = __StackBottom + STACK_SKIP;
+    for (uint8_t *p = __StackLimit + STACK_SKIP;
          p < (uint8_t *)__builtin_frame_address(0) - 64; ++p) {
         *p = STACK_PATTERN;
     }

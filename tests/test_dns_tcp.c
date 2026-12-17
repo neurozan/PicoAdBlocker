@@ -648,6 +648,25 @@ static void test_too_much_while_busy(void)
     expect_closed(c);
 }
 
+// The same in one segment with the query: the query, already whole, is
+// still answered before the connection closes.
+static void test_too_much_with_query(void)
+{
+    reset();
+    uint8_t seg[300 + 600];
+    const size_t n = framed_query(seg, 0x5555, "www.example.org");
+    memset(seg + n, 0, 600);
+    seg[n] = 0x02; // a frame of 598 bytes
+    seg[n + 1] = 0x56;
+    struct tcp_pcb *c = connect_client();
+    deliver(c, seg, n + 600, n + 600);
+    router(ROUTER_ANSWERS, 4096, 0);
+    size_t at = 0;
+    expect_answer(c, &at, 0x5555, 0);
+    advance_ms(1);
+    expect_closed(c);
+}
+
 // An answer bigger than lwIP's room goes out as room comes back; a client
 // that stops taking it is cut off after WRITE_MS.
 static void test_slow_client(void)
@@ -736,6 +755,7 @@ int main(void)
     test_no_router();
     test_one_client_at_a_time();
     test_too_much_while_busy();
+    test_too_much_with_query();
     test_slow_client();
     test_client_reset();
     test_bad_query();

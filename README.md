@@ -68,20 +68,21 @@ checks it and the CRC of every sector; only then is the new copy the one
 in use. Until then, and after a failure or a power cut, the old copy keeps
 blocking.
 
-A new attempt only erases again the sectors written in the meantime, so
-attempts without internet do not wear the flash. Each sector is erased
-once every two updates.
+Sectors already blank are not erased again, so attempts without internet,
+or restarts, do not wear the flash. Each sector is erased once every two
+updates.
 
 A new board blocks nothing until its first update finishes (about a
-minute). The same happens once when a new firmware version changes the
-format or the place of the list in flash.
+minute); until then the LED blinks fast and the page says so. The same
+happens once when a new firmware version changes the format or the place
+of the list in flash.
 
 ## Using it
 
 **Status page:** open `http://192.168.1.50/` (the board's IP). It is plain
 text, read only, and shows the version, the uptime, the pause, the list
 (version and domains), the last and next update, the DNS
-counters, the Wi-Fi, how much of the stack (4 KiB) has been used and the
+counters, the Wi-Fi, how much of the stack (8 KiB) has been used and the
 recently blocked domains. It answers only by IP: opened through a name, it
 asks you to use the IP (this shuts out outside pages that point a name at
 the board).
@@ -89,7 +90,8 @@ the board).
 **BOOTSEL button:** a press pauses blocking for 15 minutes; another press
 resumes it.
 
-**LED:** on, protecting; slow blink, paused; fast blink, no network.
+**LED:** on, protecting; slow blink, paused; fast blink, no network or no
+list yet.
 
 To test the blocking:
 
