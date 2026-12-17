@@ -37,7 +37,7 @@ build/test_http_response: tests/test_http_response.c firmware/src/http_response.
 	    firmware/src/http_response.c
 
 # libFuzzer targets (need clang): sectors and lookups, the list builder,
-# HTTP response heads, DNS packets and CNAME chains.
+# HTTP response heads, DNS packets, CNAME chains and the DNS engine.
 FUZZ := clang -O1 -g -fsanitize=fuzzer,address,undefined -Icommon -Ifirmware/src
 
 build/fuzz_list: tests/fuzz_list.c $(DEPS)
@@ -60,12 +60,17 @@ build/fuzz_cname_chain: tests/fuzz_cname_chain.c firmware/src/dns_protocol.c $(D
 	@mkdir -p build
 	$(FUZZ) -o $@ tests/fuzz_cname_chain.c firmware/src/dns_protocol.c common/hash64.c
 
+build/fuzz_dns_engine: tests/fuzz_dns_engine.c firmware/src/dns_engine.c firmware/src/dns_protocol.c $(DEPS)
+	@mkdir -p build
+	$(FUZZ) -o $@ tests/fuzz_dns_engine.c firmware/src/dns_engine.c \
+	    firmware/src/dns_protocol.c $(COMMON)
+
 test: build/list_check build/test_engine build/test_dns_protocol build/test_http_response \
       build/test_dns_tcp
 	python3 -m unittest discover -s tests -v
 
 fuzz: build/fuzz_list build/fuzz_build build/fuzz_http_response \
-      build/fuzz_dns_protocol build/fuzz_cname_chain
+      build/fuzz_dns_protocol build/fuzz_cname_chain build/fuzz_dns_engine
 
 clean:
 	rm -rf build
