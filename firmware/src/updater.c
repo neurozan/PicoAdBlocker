@@ -62,7 +62,7 @@ static void on_done(void *ctx, https_result_t result)
     }
 }
 
-void updater_poll(uint32_t now_ms)
+bool updater_poll(uint32_t now_ms)
 {
     static const https_handler_t handler = {
         .body = on_body,
@@ -78,16 +78,18 @@ void updater_poll(uint32_t now_ms)
     case ERASING:
         // A sector per turn, so DNS is answered in between; one already
         // blank (the last attempt left it erased) is only read.
-        if (!flash_store_erase_next()) {
-            list_build_begin(&s_build, flash_store_write);
-            s_state = DOWNLOADING;
-            https_get(&handler); // may call on_done at once
+        if (flash_store_erase_next()) {
+            return true;
         }
+        list_build_begin(&s_build, flash_store_write);
+        s_state = DOWNLOADING;
+        https_get(&handler); // may call on_done at once
         break;
     case DOWNLOADING:
         https_poll(now_ms);
         break;
     }
+    return false;
 }
 
 const updater_status_t *updater_status(void)

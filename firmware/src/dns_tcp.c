@@ -412,6 +412,11 @@ static err_t on_accept(void *arg, struct tcp_pcb *pcb, err_t err)
 
 void dns_tcp_poll(uint32_t now)
 {
+    if (s_state == T_WRITE) {
+        // lwIP may have refused the rest for lack of memory with nothing
+        // in flight; then no on_client_sent would come to continue.
+        pump_client();
+    }
     serve(); // a query that came while the last one was answered
     if (s_state == T_IDLE || (int32_t)(now - s_deadline) < 0) {
         return;

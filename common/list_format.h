@@ -4,8 +4,9 @@
 //
 // The flash holds two copies (A and B, see flash_layout.h). An update
 // builds the copy not in use while the other keeps answering, and writes
-// its header last: a copy is complete when its header checks out, and the
-// complete copy with the higher sequence number is the one in use.
+// its header last: a copy is valid when its header and every data sector
+// check out (list_verify.h), and the valid copy with the higher sequence
+// number is the one in use.
 //
 // Copy: one header sector, then LIST_SECTOR_COUNT data sectors.
 //
@@ -25,6 +26,7 @@
 // All integers are little-endian.
 #pragma once
 
+#include <stddef.h>
 #include <stdint.h>
 
 #define LIST_SECTOR_SIZE 4096u

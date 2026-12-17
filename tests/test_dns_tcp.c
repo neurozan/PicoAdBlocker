@@ -29,6 +29,8 @@ struct netif *netif_default = &g_netif;
 static struct tcp_pcb *g_listen;
 static struct tcp_pcb *g_router; // the module's last connection to it
 static size_t g_sndbuf = 11680u;
+static int g_write_fails; // the next tcp_write()s that find no memory
+static bool g_answer_fails; // router(): the first write of the answer too
 static bool g_new_fails;
 
 uint64_t time_us_64(void)
@@ -129,7 +131,8 @@ err_t tcp_write(struct tcp_pcb *pcb, const void *data, u16_t len, u8_t flags)
 {
     alive(pcb);
     assert(flags & TCP_WRITE_FLAG_COPY);
-    if (len > pcb->sndbuf) {
+    if (len > pcb->sndbuf || g_write_fails > 0) {
+        g_write_fails -= g_write_fails > 0;
         return ERR_MEM;
     }
     assert(pcb->out_len + len <= sizeof pcb->out);
@@ -365,6 +368,7 @@ static void router(router_t how, size_t piece, size_t extra)
     dns_protocol_write_u16(f, (uint16_t)pos);
     const uint8_t junk[] = {1, 2, 3}; // past the reply: ignored
     memcpy(f + 2 + pos, junk, sizeof junk);
+    g_write_fails = g_answer_fails;
     deliver(r, f, 2 + pos + sizeof junk, piece);
 }
 
@@ -417,6 +421,8 @@ static void reset(void)
     dns_engine_reset();
     dns_engine_set_list(s_copy);
     g_sndbuf = 11680u;
+    g_write_fails = 0;
+    g_answer_fails = false;
     g_new_fails = false;
     g_netif.gw.addr = 0x0101a8c0u;
     g_router = NULL;
@@ -667,6 +673,23 @@ static void test_too_much_with_query(void)
     expect_closed(c);
 }
 
+// lwIP out of memory with nothing in flight: no sent callback comes, and
+// the next poll sends the answer.
+static void test_write_out_of_memory(void)
+{
+    reset();
+    uint8_t f[300];
+    const size_t n = framed_query(f, 0x6666, "www.example.org");
+    struct tcp_pcb *c = connect_client();
+    deliver(c, f, n, n);
+    g_answer_fails = true;
+    router(ROUTER_ANSWERS, 4096, 0);
+    assert(c->out_len == 0 && g_write_fails == 0);
+    advance_ms(1);
+    size_t at = 0;
+    expect_answer(c, &at, 0x6666, 0);
+}
+
 // An answer bigger than lwIP's room goes out as room comes back; a client
 // that stops taking it is cut off after WRITE_MS.
 static void test_slow_client(void)
@@ -756,6 +779,7 @@ int main(void)
     test_one_client_at_a_time();
     test_too_much_while_busy();
     test_too_much_with_query();
+    test_write_out_of_memory();
     test_slow_client();
     test_client_reset();
     test_bad_query();

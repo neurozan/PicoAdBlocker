@@ -114,10 +114,13 @@ int main(void)
         const uint32_t now = uptime_ms();
         net_poll(now);
         dns_server_poll(now);
-        updater_poll(now);
+        const bool busy = updater_poll(now);
         button_poll(now);
         led_poll(now);
         watchdog_update();
-        cyw43_arch_wait_for_work_until(make_timeout_time_ms(LOOP_MAX_SLEEP_MS));
+        if (!busy) {
+            cyw43_arch_wait_for_work_until(
+                make_timeout_time_ms(LOOP_MAX_SLEEP_MS));
+        }
     }
 }

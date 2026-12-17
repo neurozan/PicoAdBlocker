@@ -264,10 +264,12 @@ static err_t on_sent(void *arg, struct tcp_pcb *pcb, u16_t len)
 static err_t on_poll(void *arg, struct tcp_pcb *pcb)
 {
     (void)arg;
-    if (++s_polls < TIMEOUT_POLLS) {
-        return ERR_OK;
+    if (++s_polls >= TIMEOUT_POLLS) {
+        return end(pcb, false); // too slow
     }
-    return end(pcb, false); // too slow
+    // lwIP may have refused the rest for lack of memory with nothing in
+    // flight; then no on_sent would come to continue.
+    return s_len > 0 && s_sent < s_len ? pump(pcb) : ERR_OK;
 }
 
 static void on_err(void *arg, err_t err)
