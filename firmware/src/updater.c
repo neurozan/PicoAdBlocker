@@ -84,6 +84,11 @@ bool updater_poll(uint32_t now_ms)
         }
         break;
     case UPDATE_ERASING:
+        // Without the network the download would only fail: wait, and go
+        // on from the same sector when it is back.
+        if (!net_is_up()) {
+            break;
+        }
         // A sector per turn, so DNS is answered in between; one already
         // blank (the last attempt left it erased) is only read.
         if (flash_store_erase_next()) {

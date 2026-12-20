@@ -58,8 +58,8 @@ the Pico either.
 
 The board downloads the list from `raw.githubusercontent.com` at boot,
 then every 24 hours. After a failure it tries again in 10 minutes (after a
-power cut the board is often up before the router has internet); if the
-failure came after data was written, each wait doubles, up to 6 hours.
+power cut the board is often up before the router has internet); if names
+had started to arrive, each wait doubles, up to 6 hours.
 The certificate is
 checked against the roots built into the firmware (the chain, the server
 name and the certificate's allowed use); its dates are not, because the
@@ -73,9 +73,10 @@ checks it and the CRC of every sector; only then is the new copy the one
 in use. Until then, and after a failure or a power cut, the old copy keeps
 blocking.
 
-Sectors already blank are not erased again, so attempts without internet
-do not wear the flash. Each update, the one at boot included, erases the
-other copy once, so each sector is erased once every two updates.
+Sectors already blank are not erased again: after a first attempt without
+internet, the next ones erase nothing. Each update, the one at boot
+included, erases the other copy once, so each sector is erased once every
+two updates.
 
 A new board blocks nothing until its first update finishes (about a
 minute); until then the LED blinks fast and the page says so. The same

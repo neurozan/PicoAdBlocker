@@ -133,7 +133,7 @@ bool flash_store_commit(const uint8_t *header)
     // nothing would still hold the older valid copy here. If any is wrong
     // the old copy stays in use, now and after a restart, and the next
     // update rewrites it.
-    if (memcmp(copy(c), header, LIST_SECTOR_SIZE) != 0 ||
+    if (memcmp(copy(c), header, LIST_HEADER_SIZE) != 0 ||
         !list_copy_valid(copy(c))) {
         return false;
     }
