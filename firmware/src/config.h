@@ -9,10 +9,12 @@
 #define LIST_PATH "/hagezi/dns-blocklists/main/wildcard/pro-onlydomains.txt"
 
 // An update runs at boot, then once a day. After a failure it runs again
-// in 10 minutes (after a power cut the board is often up before the
-// router's internet link), then each wait doubles up to 6 hours: a failure
-// that keeps coming after data was written would otherwise erase the copy
-// every 10 minutes and wear the flash out in under two years.
+// in 10 minutes: after a power cut the board is often up before the
+// router's internet link. A failure before any data (no route, DNS, TLS)
+// erases nothing, so it always retries in 10 minutes. After data was
+// written each wait doubles up to 6 hours: a failure that kept coming
+// there would otherwise erase the copy every 10 minutes and wear the flash
+// out in a few years.
 #define UPDATE_EVERY_HOURS 24u
 #define UPDATE_RETRY_MINUTES 10u
 #define UPDATE_RETRY_MAX_MINUTES 360u

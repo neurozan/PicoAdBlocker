@@ -25,11 +25,17 @@ static uint32_t s_retry_min = UPDATE_RETRY_MINUTES; // after the next failure
 static void finish(bool ok, const char *result)
 {
     const uint32_t now = uptime_s();
-    const uint32_t retry_min = s_retry_min;
-    s_retry_min = ok ? UPDATE_RETRY_MINUTES
-                     : (retry_min * 2u < UPDATE_RETRY_MAX_MINUTES
-                            ? retry_min * 2u
-                            : UPDATE_RETRY_MAX_MINUTES);
+    // A failure before any data erased and wrote nothing, and the next try
+    // will not either: 10 minutes. One after data backs off (config.h).
+    uint32_t retry_min = UPDATE_RETRY_MINUTES;
+    if (ok) {
+        s_retry_min = UPDATE_RETRY_MINUTES;
+    } else if (s_build.domains > 0) {
+        retry_min = s_retry_min;
+        s_retry_min = retry_min * 2u < UPDATE_RETRY_MAX_MINUTES
+                          ? retry_min * 2u
+                          : UPDATE_RETRY_MAX_MINUTES;
+    }
     s_status.running = false;
     s_status.done = true;
     s_status.ok = ok;
@@ -55,11 +61,15 @@ static void on_done(void *ctx, https_result_t result)
         finish(false, https_result_text(result));
         return;
     }
-    list_build_end(&s_build); // counts a last line without a newline
-    if (s_build.domains < LIST_MIN_COUNT) {
+    // Ends a last line without a newline (an empty line is skipped), so
+    // it counts before the check; the last partial pages are written only
+    // for a list that passes.
+    list_build_feed(&s_build, (const uint8_t *)"\n", 1);
+    if (s_build.domains - s_build.dropped < LIST_MIN_COUNT) {
         finish(false, "not the list (too few names)");
         return;
     }
+    list_build_end(&s_build);
     list_build_header(&s_build, flash_store_next_seq(), s_header);
     if (flash_store_commit(s_header)) {
         finish(true, "ok");

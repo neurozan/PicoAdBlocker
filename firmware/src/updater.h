@@ -1,5 +1,5 @@
 // Keeps the list in the flash up to date with the one in config.h: at boot,
-// then every UPDATE_EVERY_HOURS; UPDATE_RETRY_MINUTES after a failure.
+// then every UPDATE_EVERY_HOURS; after a failure, as config.h says.
 //
 // An update rebuilds the copy of the list not in use (flash_store.h): it
 // erases its sectors, one per loop turn, so DNS keeps being answered in

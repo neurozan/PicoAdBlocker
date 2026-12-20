@@ -127,9 +127,10 @@ static void add_page(text_t *t)
 
     const dns_stats_t *s = dns_engine_stats();
     add(t, "DNS         %lu queries, %lu blocked, %lu forwarded, "
-           "%lu timeouts, %lu errors\n",
+           "%lu replies, %lu timeouts, %lu rejected, %lu errors\n",
         (unsigned long)s->queries, (unsigned long)s->blocked,
-        (unsigned long)s->forwarded, (unsigned long)s->timeouts,
+        (unsigned long)s->forwarded, (unsigned long)s->replies,
+        (unsigned long)s->timeouts, (unsigned long)s->rejected_upstream,
         (unsigned long)s->errors);
 
     struct netif *nif = &cyw43_state.netif[CYW43_ITF_STA];
