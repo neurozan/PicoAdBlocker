@@ -20,17 +20,23 @@ static list_build_t s_build; // about 110 KiB: a page per sector
 static uint8_t s_header[LIST_SECTOR_SIZE] __attribute__((aligned(4)));
 static state_t s_state;
 static updater_status_t s_status;
+static uint32_t s_retry_min = UPDATE_RETRY_MINUTES; // after the next failure
 
 static void finish(bool ok, const char *result)
 {
     const uint32_t now = uptime_s();
+    const uint32_t retry_min = s_retry_min;
+    s_retry_min = ok ? UPDATE_RETRY_MINUTES
+                     : (retry_min * 2u < UPDATE_RETRY_MAX_MINUTES
+                            ? retry_min * 2u
+                            : UPDATE_RETRY_MAX_MINUTES);
     s_status.running = false;
     s_status.done = true;
     s_status.ok = ok;
     s_status.result = result;
     s_status.at_s = now;
     s_status.next_s =
-        now + (ok ? 3600u * UPDATE_EVERY_HOURS : 60u * UPDATE_RETRY_MINUTES);
+        now + (ok ? 3600u * UPDATE_EVERY_HOURS : 60u * retry_min);
     s_state = WAITING;
     printf("update: %s (%lu names, %lu did not fit)\n", result,
            (unsigned long)s_build.domains, (unsigned long)s_build.dropped);
@@ -49,11 +55,11 @@ static void on_done(void *ctx, https_result_t result)
         finish(false, https_result_text(result));
         return;
     }
+    list_build_end(&s_build); // counts a last line without a newline
     if (s_build.domains < LIST_MIN_COUNT) {
         finish(false, "not the list (too few names)");
         return;
     }
-    list_build_end(&s_build);
     list_build_header(&s_build, flash_store_next_seq(), s_header);
     if (flash_store_commit(s_header)) {
         finish(true, "ok");

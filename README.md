@@ -44,7 +44,8 @@ WPA2/WPA3 mixed mode.
 Give the Pico a fixed IP on the router (a DHCP reservation, name
 `picoadblocker`) and set that IP as the DNS server in the router's DHCP,
 or only on the devices you want to protect. The Pico asks the router for
-everything it does not block.
+everything it does not block, so the router itself must not use the Pico
+as its DNS (the queries would go round in a loop).
 
 The Pico speaks IPv4 only. If the router also announces a DNS server over
 IPv6 (RDNSS or DHCPv6), devices may use it instead of the Pico, and then
@@ -56,8 +57,9 @@ the Pico either.
 ## The list
 
 The board downloads the list from `raw.githubusercontent.com` at boot,
-then every 24 hours, and 10 minutes after a failure (after a power cut the
-board is often up before the router has internet). The certificate is
+then every 24 hours. After a failure it tries again in 10 minutes (after a
+power cut the board is often up before the router has internet), then
+waits twice as long each time, up to 6 hours. The certificate is
 checked against the roots built into the firmware (the chain, the server
 name and the certificate's allowed use); its dates are not, because the
 board has no clock.

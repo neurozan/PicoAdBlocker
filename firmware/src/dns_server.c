@@ -111,6 +111,10 @@ static void on_client(void *arg, struct udp_pcb *pcb, struct pbuf *p,
         pbuf_free(p);
         return;
     }
+    // lwIP allows addr to point into p: copied before p is freed.
+    ip_addr_t client;
+    ip_addr_copy(client, *addr);
+    addr = &client;
     const size_t len = pbuf_copy_partial(p, s_buf, sizeof s_buf, 0);
     pbuf_free(p);
 
