@@ -77,29 +77,35 @@ static const char *duration(char *out, size_t cap, uint32_t s)
 
 static void add_update(text_t *t, uint32_t now)
 {
-    const updater_status_t *u = updater_status();
+    const updater_status_t u = updater_status();
     char a[16];
-    if (u->running && u->erasing) {
+    switch (u.state) {
+    case UPDATE_ERASING:
         add(t, "Update      running: erasing the other copy\n");
-    } else if (u->running) {
+        return;
+    case UPDATE_DOWNLOADING:
         add(t, "Update      running: downloading, %lu names so far\n",
-            (unsigned long)u->names);
-    } else if (!u->done) {
+            (unsigned long)u.names);
+        return;
+    case UPDATE_WAITING:
+        break;
+    }
+    if (!u.result) {
         add(t, "Update      none yet since boot\n");
-    } else if (u->ok) {
-        add(t, "Update      ok %s ago", duration(a, sizeof a, now - u->at_s));
-        if (u->dropped) {
-            add(t, ", %lu names did not fit", (unsigned long)u->dropped);
+        return;
+    }
+    if (u.ok) {
+        add(t, "Update      ok %s ago", duration(a, sizeof a, now - u.at_s));
+        if (u.dropped) {
+            add(t, ", %lu names did not fit", (unsigned long)u.dropped);
         }
         add(t, "\n");
     } else {
         add(t, "Update      failed %s ago: %s\n",
-            duration(a, sizeof a, now - u->at_s), u->result);
+            duration(a, sizeof a, now - u.at_s), u.result);
     }
-    if (!u->running && u->done) {
-        add(t, "            next in %s\n",
-            duration(a, sizeof a, u->next_s > now ? u->next_s - now : 0));
-    }
+    add(t, "            next in %s\n",
+        duration(a, sizeof a, u.next_s > now ? u.next_s - now : 0));
 }
 
 static void add_page(text_t *t)

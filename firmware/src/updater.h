@@ -12,14 +12,20 @@
 #include <stdbool.h>
 #include <stdint.h>
 
+typedef enum {
+    UPDATE_WAITING,     // for the next update
+    UPDATE_ERASING,     // the copy not in use, a sector per loop turn
+    UPDATE_DOWNLOADING, // and writing it
+} update_state_t;
+
+// A snapshot, made when asked.
 typedef struct {
-    bool running;       // an update is under way
-    bool erasing;       // and still erasing, before the download
-    uint32_t names;     // names read so far
+    update_state_t state;
+    uint32_t names;     // read by the download under way, or the last one
     uint32_t dropped;   // of those, how many found their sector full
-    bool done;          // an update has finished since boot
-    bool ok;            // and it succeeded
-    const char *result; // "ok", or why it failed
+    // The last update that finished:
+    const char *result; // "ok", or why it failed; NULL before the first
+    bool ok;
     uint32_t at_s;      // when it finished (uptime)
     uint32_t next_s;    // when the next one starts (uptime)
 } updater_status_t;
@@ -28,4 +34,4 @@ typedef struct {
 // once (erasing): the loop should not sleep before the next turn.
 bool updater_poll(uint32_t now_ms);
 
-const updater_status_t *updater_status(void);
+updater_status_t updater_status(void);

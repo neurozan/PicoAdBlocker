@@ -9,17 +9,13 @@
 #include "net.h"
 #include "uptime.h"
 
-typedef enum {
-    WAITING = 0, // for the next update
-    ERASING,     // the copy not in use, a sector per loop turn
-    DOWNLOADING, // and writing it
-} state_t;
-
-static list_build_t s_build; // about 110 KiB: a page per sector
+static list_build_t s_build; // about 110 KiB: a page per sector; counts too
 // Written to the flash from here: word-aligned, like the builder's pages.
 static uint8_t s_header[LIST_SECTOR_SIZE] __attribute__((aligned(4)));
-static state_t s_state;
-static updater_status_t s_status;
+static update_state_t s_state;
+static const char *s_result; // of the last update, NULL before the first
+static bool s_ok;
+static uint32_t s_at_s, s_next_s;
 static uint32_t s_retry_min = UPDATE_RETRY_MINUTES; // after the next failure
 
 static void finish(bool ok, const char *result)
@@ -36,14 +32,11 @@ static void finish(bool ok, const char *result)
                           ? retry_min * 2u
                           : UPDATE_RETRY_MAX_MINUTES;
     }
-    s_status.running = false;
-    s_status.done = true;
-    s_status.ok = ok;
-    s_status.result = result;
-    s_status.at_s = now;
-    s_status.next_s =
-        now + (ok ? 3600u * UPDATE_EVERY_HOURS : 60u * retry_min);
-    s_state = WAITING;
+    s_result = result;
+    s_ok = ok;
+    s_at_s = now;
+    s_next_s = now + (ok ? 3600u * UPDATE_EVERY_HOURS : 60u * retry_min);
+    s_state = UPDATE_WAITING;
     printf("update: %s (%lu names, %lu did not fit)\n", result,
            (unsigned long)s_build.domains, (unsigned long)s_build.dropped);
 }
@@ -85,33 +78,37 @@ bool updater_poll(uint32_t now_ms)
         .done = on_done,
     };
     switch (s_state) {
-    case WAITING:
-        if (uptime_s() >= s_status.next_s && net_is_up()) {
-            s_status.running = true;
-            s_state = ERASING;
+    case UPDATE_WAITING:
+        if (uptime_s() >= s_next_s && net_is_up()) {
+            s_state = UPDATE_ERASING;
         }
         break;
-    case ERASING:
+    case UPDATE_ERASING:
         // A sector per turn, so DNS is answered in between; one already
         // blank (the last attempt left it erased) is only read.
         if (flash_store_erase_next()) {
             return true;
         }
         list_build_begin(&s_build, flash_store_write);
-        s_state = DOWNLOADING;
+        s_state = UPDATE_DOWNLOADING;
         https_get(&handler); // may call on_done at once
         break;
-    case DOWNLOADING:
+    case UPDATE_DOWNLOADING:
         https_poll(now_ms);
         break;
     }
     return false;
 }
 
-const updater_status_t *updater_status(void)
+updater_status_t updater_status(void)
 {
-    s_status.erasing = s_state == ERASING;
-    s_status.names = s_build.domains;
-    s_status.dropped = s_build.dropped;
-    return &s_status;
+    return (updater_status_t){
+        .state = s_state,
+        .names = s_build.domains,
+        .dropped = s_build.dropped,
+        .result = s_result,
+        .ok = s_ok,
+        .at_s = s_at_s,
+        .next_s = s_next_s,
+    };
 }

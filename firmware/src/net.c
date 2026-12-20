@@ -9,10 +9,15 @@
 #define JOIN_TIMEOUT_MS 30000u // association plus DHCP
 #define RSSI_EVERY_MS 10000u
 
+typedef enum {
+    NET_WAITING, // for the next attempt
+    NET_JOINING, // association plus DHCP under way
+    NET_UP,      // with an address
+} net_state_t;
+
 static const char *s_ssid;
 static const char *s_password;
-static bool s_up;
-static bool s_joining;
+static net_state_t s_state;
 static uint32_t s_join_started_ms;
 static uint32_t s_next_try_ms;
 static uint32_t s_retry_ms = RETRY_FIRST_MS;
@@ -26,8 +31,9 @@ static void join(uint32_t now_ms)
     printf("wifi: joining \"%s\"\n", s_ssid);
     // On an immediate error there is nothing to wait for: the next attempt
     // comes after the usual retry delay.
-    s_joining = cyw43_arch_wifi_connect_async(s_ssid, s_password, auth) == 0;
-    if (!s_joining) {
+    if (cyw43_arch_wifi_connect_async(s_ssid, s_password, auth) == 0) {
+        s_state = NET_JOINING;
+    } else {
         printf("wifi: driver error\n");
     }
     s_join_started_ms = now_ms;
@@ -51,9 +57,9 @@ void net_poll(uint32_t now_ms)
     const int link = cyw43_tcpip_link_status(&cyw43_state, CYW43_ITF_STA);
 
     if (link == CYW43_LINK_UP) {
-        if (!s_up) {
-            s_up = true;
-            s_joining = false;
+        // From any state: the driver also rejoins on its own.
+        if (s_state != NET_UP) {
+            s_state = NET_UP;
             s_retry_ms = RETRY_FIRST_MS;
             // Power saving delays every packet by up to the beacon
             // interval; a DNS server on mains power should not wait.
@@ -70,14 +76,13 @@ void net_poll(uint32_t now_ms)
         return;
     }
 
-    if (s_up) {
-        s_up = false;
-        s_joining = false;
+    if (s_state == NET_UP) {
+        s_state = NET_WAITING;
         s_next_try_ms = now_ms;
         printf("wifi: link lost (%d)\n", link);
     }
 
-    if (s_joining) {
+    if (s_state == NET_JOINING) {
         const char *why;
         switch (link) {
         case CYW43_LINK_DOWN: // not started yet
@@ -100,18 +105,18 @@ void net_poll(uint32_t now_ms)
             why = "connection failed";
             break;
         }
-        s_joining = false;
+        s_state = NET_WAITING;
         printf("wifi: %s\n", why);
     }
 
-    if ((int32_t)(now_ms - s_next_try_ms) >= 0) {
+    if (s_state == NET_WAITING && (int32_t)(now_ms - s_next_try_ms) >= 0) {
         join(now_ms);
     }
 }
 
 bool net_is_up(void)
 {
-    return s_up;
+    return s_state == NET_UP;
 }
 
 int32_t net_rssi(void)
