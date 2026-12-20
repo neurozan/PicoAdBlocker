@@ -1,7 +1,9 @@
 // One state machine, driven by lwIP callbacks and dns_tcp_poll():
 //
 //   READ     reading a length-prefixed query from the client
-//   FORWARD  sending it to the router and reading the reply
+//   CONNECT  connecting to the router
+//   SEND     sending it the query (again on each poll if lwIP had no room)
+//   REPLY    reading its reply
 //   WRITE    sending the answer; then READ again
 //
 // A connection carries its queries one after another, answered in order:
@@ -33,7 +35,7 @@
 #define UPSTREAM_MS 2500u      // for the router to answer
 #define WRITE_MS 10000u        // to send an answer
 
-typedef enum { T_IDLE, T_READ, T_FORWARD, T_WRITE } state_t;
+typedef enum { T_IDLE, T_READ, T_CONNECT, T_SEND, T_REPLY, T_WRITE } state_t;
 
 static uint8_t s_frame[FRAME_MAX];
 static uint8_t s_next[512]; // client bytes that came while busy
@@ -44,7 +46,6 @@ static struct tcp_pcb *s_up;
 static size_t s_have;       // bytes in s_frame (query or reply)
 static size_t s_out;        // bytes to send from s_frame
 static size_t s_sent;
-static bool s_up_written;
 static uint32_t s_deadline;
 static dns_forwarded_t s_query;
 // A callback must return ERR_ABRT if, and only if, its own pcb was aborted
@@ -94,6 +95,11 @@ static err_t cb_end(void)
     s_cb_pcb = NULL;
     s_cb_aborted = false;
     return aborted ? ERR_ABRT : ERR_OK;
+}
+
+static bool forwarding(void)
+{
+    return s_state == T_CONNECT || s_state == T_SEND || s_state == T_REPLY;
 }
 
 static void end_session(bool graceful)
@@ -200,14 +206,20 @@ static err_t on_up_recv(void *arg, struct tcp_pcb *pcb, struct pbuf *p,
     (void)arg;
     (void)err;
     cb_begin(pcb);
-    if (!p) {
-        ++dns_engine_stats()->errors; // closed before the whole reply
+    if (p) {
+        tcp_recved(pcb, p->tot_len);
+    }
+    // Closed before the whole reply, or bytes before the whole query was
+    // queued (no reply can come before it): no answer from the router.
+    if (!p || s_state != T_REPLY) {
+        if (p) {
+            pbuf_free(p);
+        }
+        ++dns_engine_stats()->errors;
         answer_servfail();
         return cb_end();
     }
-    tcp_recved(pcb, p->tot_len);
-    // The router answers only after the whole query was queued; anything
-    // after its reply is ignored.
+    // Anything after the reply is ignored.
     for (const struct pbuf *q = p; q; q = q->next) {
         take(q->payload, q->len);
     }
@@ -218,23 +230,36 @@ static err_t on_up_recv(void *arg, struct tcp_pcb *pcb, struct pbuf *p,
     return cb_end();
 }
 
+// Queues what lwIP takes of the query; once all of it is, the reply goes
+// into the frame.
+static void send_query(void)
+{
+    if (pump(s_up)) {
+        s_state = T_REPLY;
+        s_have = 0;
+        ++dns_engine_stats()->forwarded;
+    }
+}
+
 static err_t on_up_sent(void *arg, struct tcp_pcb *pcb, u16_t len)
 {
     (void)arg;
     (void)len;
     cb_begin(pcb);
-    if (!s_up_written && pump(pcb)) {
-        s_up_written = true;
-        s_have = 0; // the reply goes into the frame now
-        ++dns_engine_stats()->forwarded;
+    if (s_state == T_SEND) {
+        send_query();
     }
     return cb_end();
 }
 
 static err_t on_up_connected(void *arg, struct tcp_pcb *pcb, err_t err)
 {
+    (void)arg;
     (void)err;
-    return on_up_sent(arg, pcb, 0);
+    cb_begin(pcb);
+    s_state = T_SEND;
+    send_query();
+    return cb_end();
 }
 
 static void on_up_err(void *arg, err_t err)
@@ -242,7 +267,7 @@ static void on_up_err(void *arg, err_t err)
     (void)arg;
     (void)err;
     s_up = NULL; // lwIP has freed it
-    if (s_state == T_FORWARD) {
+    if (forwarding()) {
         ++dns_engine_stats()->errors;
         answer_servfail();
     }
@@ -253,11 +278,10 @@ static void forward(const dns_plan_t *plan, size_t len)
     const uint16_t id = (uint16_t)get_rand_32();
     dns_protocol_write_u16(s_frame + 2, id);
     s_query = dns_engine_forwarded(plan, s_frame + 2, id);
-    s_state = T_FORWARD;
-    s_deadline = uptime_ms() + UPSTREAM_MS;
+    s_state = T_CONNECT;
+    s_deadline = uptime_ms() + UPSTREAM_MS; // for all three steps
     s_out = 2u + len;
     s_sent = 0;
-    s_up_written = false;
 
     ip_addr_t router;
     if (netif_default && !ip4_addr_isany(netif_ip4_gw(netif_default))) {
@@ -412,9 +436,11 @@ static err_t on_accept(void *arg, struct tcp_pcb *pcb, err_t err)
 
 void dns_tcp_poll(uint32_t now)
 {
-    if (s_state == T_WRITE) {
-        // lwIP may have refused the rest for lack of memory with nothing
-        // in flight; then no on_client_sent would come to continue.
+    // lwIP may have refused the rest for lack of memory with nothing in
+    // flight; then no sent callback would come to continue.
+    if (s_state == T_SEND) {
+        send_query();
+    } else if (s_state == T_WRITE) {
         pump_client();
     }
     serve(); // a query that came while the last one was answered
@@ -425,7 +451,9 @@ void dns_tcp_poll(uint32_t now)
     case T_READ: // no query, or one that never completed
         end_session(true);
         break;
-    case T_FORWARD:
+    case T_CONNECT:
+    case T_SEND:
+    case T_REPLY:
         ++dns_engine_stats()->timeouts;
         answer_servfail();
         break;

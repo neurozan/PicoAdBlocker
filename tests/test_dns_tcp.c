@@ -31,6 +31,7 @@ static struct tcp_pcb *g_router; // the module's last connection to it
 static size_t g_sndbuf = 11680u;
 static int g_write_fails; // the next tcp_write()s that find no memory
 static bool g_answer_fails; // router(): the first write of the answer too
+static bool g_query_fails;  // router(): the first write of the query too
 static bool g_new_fails;
 
 uint64_t time_us_64(void)
@@ -320,9 +321,14 @@ static void router(router_t how, size_t piece, size_t extra)
     struct tcp_pcb *r = g_router;
     alive(r);
     assert(r->connecting && r->remote.addr == g_netif.gw.addr && r->port == 53);
+    g_write_fails = g_query_fails;
     returned(r, r->connected(r->arg, r, ERR_OK));
     if (r->aborted || r->closed) {
         return;
+    }
+    if (g_query_fails) { // nothing in flight: the next poll sends it
+        assert(r->out_len == 0 && g_write_fails == 0);
+        advance_ms(1);
     }
     while (r->unacked) { // the query may need room more than once
         ack(r);
@@ -423,6 +429,7 @@ static void reset(void)
     g_sndbuf = 11680u;
     g_write_fails = 0;
     g_answer_fails = false;
+    g_query_fails = false;
     g_new_fails = false;
     g_netif.gw.addr = 0x0101a8c0u;
     g_router = NULL;
@@ -690,6 +697,40 @@ static void test_write_out_of_memory(void)
     expect_answer(c, &at, 0x6666, 0);
 }
 
+// The same for the query to the router: the next poll sends it, once.
+static void test_query_out_of_memory(void)
+{
+    reset();
+    uint8_t f[300];
+    const size_t n = framed_query(f, 0x7777, "www.example.org");
+    struct tcp_pcb *c = connect_client();
+    deliver(c, f, n, n);
+    g_query_fails = true;
+    router(ROUTER_ANSWERS, 4096, 0); // asserts exactly one query
+    size_t at = 0;
+    expect_answer(c, &at, 0x7777, 0);
+}
+
+// Bytes from the router before the whole query was queued cannot be its
+// reply: SERVFAIL, and the router connection closes.
+static void test_router_bytes_too_early(void)
+{
+    reset();
+    uint8_t f[300];
+    const size_t n = framed_query(f, 0x8888, "www.example.org");
+    struct tcp_pcb *c = connect_client();
+    deliver(c, f, n, n);
+    struct tcp_pcb *r = g_router;
+    g_write_fails = 1;
+    returned(r, r->connected(r->arg, r, ERR_OK));
+    assert(r->out_len == 0);
+    const uint8_t junk[] = {0, 1, 2};
+    deliver(r, junk, sizeof junk, sizeof junk);
+    assert(r->aborted || r->closed);
+    size_t at = 0;
+    expect_answer(c, &at, 0x8888, DNS_PROTOCOL_RCODE_SERVFAIL);
+}
+
 // An answer bigger than lwIP's room goes out as room comes back; a client
 // that stops taking it is cut off after WRITE_MS.
 static void test_slow_client(void)
@@ -780,6 +821,8 @@ int main(void)
     test_too_much_while_busy();
     test_too_much_with_query();
     test_write_out_of_memory();
+    test_query_out_of_memory();
+    test_router_bytes_too_early();
     test_slow_client();
     test_client_reset();
     test_bad_query();
