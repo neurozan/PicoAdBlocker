@@ -664,6 +664,21 @@ static void test_cname_inspection(void)
     assert(inspect_packet(
                pkt, len, q.question_end, record_cname, &state) == DNS_RESPONSE_SCAN_MALFORMED);
 
+    // Nor into the header, which holds no name: an ID of zero would read as the
+    // root. The last offset is "example.com" in the Question, which is fine.
+    for (unsigned offset = 0; offset <= DNS_PROTOCOL_HEADER_SIZE; ++offset) {
+        const bool in_header = offset < DNS_PROTOCOL_HEADER_SIZE;
+        len = make_query(pkt, sizeof(pkt), "www.example.com", 1, 1);
+        assert(dns_protocol_parse_question(pkt, len, &q));
+        rdata[0] = 0xc0U;
+        rdata[1] = (uint8_t)(in_header ? offset : DNS_PROTOCOL_HEADER_SIZE + 4U);
+        len = append_cname_answer(pkt, sizeof(pkt), len, rdata, 2U);
+        dns_protocol_write_u16(pkt, 0U);
+        const dns_response_scan_result_t scan =
+            inspect_packet(pkt, len, q.question_end, record_cname, &state);
+        assert(scan == (in_header ? DNS_RESPONSE_SCAN_MALFORMED : DNS_RESPONSE_SCAN_OK));
+    }
+
     // Compression loop inside CNAME RDATA is malformed, not followable.
     len = make_query(pkt, sizeof(pkt), "www.example.com", 1, 1);
     assert(dns_protocol_parse_question(pkt, len, &q));

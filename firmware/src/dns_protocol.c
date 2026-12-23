@@ -309,8 +309,9 @@ static dns_name_result_t decode_compressed_name(
             const size_t pointer =
                 ((size_t)(label_len & 0x3fU) << 8) | packet[pos++];
             // RFC 1035 compression pointers refer to a prior occurrence.
-            // Reject forward/self pointers even when the offset is in bounds.
-            if (pointer >= label_offset) {
+            // Reject forward/self pointers even when the offset is in bounds,
+            // and those into the header, which holds no name.
+            if (pointer < DNS_PROTOCOL_HEADER_SIZE || pointer >= label_offset) {
                 return DNS_NAME_MALFORMED;
             }
             if (!jumped) {
