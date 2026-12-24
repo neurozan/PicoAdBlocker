@@ -35,7 +35,7 @@ static void finish(bool ok, const char *result)
     s_result = result;
     s_ok = ok;
     s_at_s = now;
-    s_next_s = now + (ok ? 3600u * UPDATE_EVERY_HOURS : 60u * retry_min);
+    s_next_s = now + (ok ? 60u * UPDATE_EVERY_MINUTES : 60u * retry_min);
     s_state = UPDATE_WAITING;
     printf("update: %s (%lu names, %lu did not fit)\n", result,
            (unsigned long)s_build.domains, (unsigned long)s_build.dropped);

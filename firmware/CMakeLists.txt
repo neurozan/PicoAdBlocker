@@ -10,7 +10,7 @@ include(pico_sdk_import.cmake)
 
 project(picoadblocker C CXX ASM)
 set(CMAKE_C_STANDARD 11)
-set(PICOADBLOCKER_VERSION "0.8.1-dot" CACHE STRING "Firmware version")
+set(PICOADBLOCKER_VERSION "0.8.3-dot" CACHE STRING "Firmware version")
 
 pico_sdk_init()
 

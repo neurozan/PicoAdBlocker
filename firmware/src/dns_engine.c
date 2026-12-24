@@ -80,22 +80,18 @@ static void note_blocked(const char *domain, const char *cname,
     while (i < s_recent_count && strcmp(s_recent[i].domain, domain) != 0) {
         ++i;
     }
-    dns_blocked_t entry = {0};
-    if (i < s_recent_count) {
-        entry = s_recent[i];
-    } else {
-        snprintf(entry.domain, sizeof entry.domain, "%s", domain);
-        if (s_recent_count < DNS_RECENT_COUNT) {
-            ++s_recent_count;
-        } else {
-            --i; // the oldest gives way
-        }
+    const uint32_t hits = i < s_recent_count ? s_recent[i].hits : 0;
+    if (i == DNS_RECENT_COUNT) {
+        --i; // the oldest gives way
+    } else if (i == s_recent_count) {
+        ++s_recent_count;
     }
-    ++entry.hits;
-    entry.last_seen_s = now_s;
-    snprintf(entry.cname, sizeof entry.cname, "%s", cname);
     memmove(&s_recent[1], &s_recent[0], i * sizeof s_recent[0]);
-    s_recent[0] = entry;
+    dns_blocked_t *newest = &s_recent[0];
+    snprintf(newest->domain, sizeof newest->domain, "%s", domain);
+    snprintf(newest->cname, sizeof newest->cname, "%s", cname);
+    newest->hits = hits + 1u;
+    newest->last_seen_s = now_s;
 }
 
 const dns_blocked_t *dns_engine_recent(size_t i)

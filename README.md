@@ -4,7 +4,7 @@ A DNS ad blocker for the Raspberry Pi Pico 2 W, using the
 [HaGeZi](https://github.com/hagezi/dns-blocklists) lists.
 
 The board runs on its own: it downloads the HaGeZi list over HTTPS at boot
-and then once a day, keeps it in flash and answers DNS for your network.
+and then at regular intervals, keeps it in flash and answers DNS for your network.
 What it does not block goes encrypted (DNS over TLS) to Quad9.
 No PC is needed once it is installed.
 
@@ -77,7 +77,7 @@ names of private addresses. The resolver never sees them.
 
 The encryption runs on the second core, so DNS keeps answering during the
 seconds the first connection takes. The list download still runs on the
-first core, and still holds DNS up while it connects, once a day.
+first core, and still holds DNS up while it connects.
 
 To use another resolver, or the router for everything (`DNS_OVER_TLS 0`),
 edit `firmware/src/config.h`. A resolver whose certificate does not come
@@ -86,7 +86,8 @@ from DigiCert also needs its CA's root in `firmware/src/ca_roots.c`.
 ## The list
 
 The board downloads the list from `raw.githubusercontent.com` at boot,
-then every 24 hours. After a failure it tries again in 10 minutes (after a
+then every `UPDATE_EVERY_MINUTES` (`firmware/src/config.h`): 30 in this test
+version, 1440 (once a day) for normal use. After a failure it tries again in 10 minutes (after a
 power cut the board is often up before the router has internet); if names
 had started to arrive, each wait doubles, up to 6 hours.
 The certificate is
