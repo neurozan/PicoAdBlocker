@@ -27,7 +27,7 @@ build/test_dns_protocol: tests/test_dns_protocol.c firmware/src/dns_protocol.c $
 # real engine.
 build/test_dns_tcp: tests/test_dns_tcp.c firmware/src/dns_tcp.c firmware/src/dns_engine.c firmware/src/dns_protocol.c tests/fake/*/*.h $(DEPS)
 	@mkdir -p build
-	$(CC) $(CFLAGS) $(SAN) -Itests/fake -Icommon -Ifirmware/src -o $@ \
+	$(CC) $(CFLAGS) $(SAN) -DDNS_OVER_TLS=0 -Itests/fake -Icommon -Ifirmware/src -o $@ \
 	    tests/test_dns_tcp.c firmware/src/dns_tcp.c firmware/src/dns_engine.c \
 	    firmware/src/dns_protocol.c $(COMMON)
 
@@ -35,6 +35,38 @@ build/test_http_response: tests/test_http_response.c firmware/src/http_response.
 	@mkdir -p build
 	$(CC) $(CFLAGS) $(SAN) -Ifirmware/src -o $@ tests/test_http_response.c \
 	    firmware/src/http_response.c
+
+# DNS over TLS end to end (tests/test_dot.py): the firmware's DNS code on
+# sockets, with the real mbedTLS (PICO_MBEDTLS_PATH, as for the firmware).
+# Without it, the test is skipped. `make test BOARD_SAN=-fsanitize=thread`
+# after a clean looks for races between the two cores. `make clean` too when
+# mbedTLS changes.
+MBEDTLS_PATH ?= $(PICO_MBEDTLS_PATH)
+BOARD_SAN ?= $(SAN)
+BOARD_FLAGS := -O1 -g -std=gnu11 $(BOARD_SAN) -I. -Itests/pc -Icommon \
+    -Ifirmware/src -I$(MBEDTLS_PATH)/include \
+    -DMBEDTLS_CONFIG_FILE='"firmware/src/mbedtls_config.h"'
+BOARD_SRC := tests/pc/board.c $(addprefix firmware/src/,dns_server.c \
+    dns_tcp.c dot.c dot_tls.c dns_engine.c dns_protocol.c) $(COMMON)
+BOARD_LIB := $(patsubst $(MBEDTLS_PATH)/library/%.c,build/mbedtls/%.o,\
+    $(wildcard $(MBEDTLS_PATH)/library/*.c))
+BOARD := $(if $(BOARD_LIB),build/board)
+ifneq ($(MBEDTLS_PATH),)
+ifeq ($(BOARD_LIB),)
+$(error No mbedTLS in "$(MBEDTLS_PATH)")
+endif
+endif
+
+build/mbedtls/%.o: $(MBEDTLS_PATH)/library/%.c firmware/src/mbedtls_config.h
+	@mkdir -p build/mbedtls
+	@$(CC) $(BOARD_FLAGS) -c -o $@ $<
+
+build/certs/ca_roots.c: tests/make_certs.sh
+	sh tests/make_certs.sh build/certs
+
+build/board: $(BOARD_SRC) $(BOARD_LIB) build/certs/ca_roots.c tests/pc/*/*.h $(DEPS)
+	$(CC) $(BOARD_FLAGS) -Wall -Wextra -Werror -o $@ $(BOARD_SRC) \
+	    build/certs/ca_roots.c $(BOARD_LIB) -pthread
 
 # libFuzzer targets (need clang): sectors and lookups, the list builder,
 # HTTP response heads, DNS packets, CNAME chains and the DNS engine.
@@ -66,7 +98,7 @@ build/fuzz_dns_engine: tests/fuzz_dns_engine.c firmware/src/dns_engine.c firmwar
 	    firmware/src/dns_protocol.c $(COMMON)
 
 test: build/list_check build/test_engine build/test_dns_protocol build/test_http_response \
-      build/test_dns_tcp
+      build/test_dns_tcp $(BOARD)
 	python3 -m unittest discover -s tests -v
 
 fuzz: build/fuzz_list build/fuzz_build build/fuzz_http_response \

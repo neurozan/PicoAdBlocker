@@ -18,3 +18,23 @@
 #define UPDATE_EVERY_HOURS 24u
 #define UPDATE_RETRY_MINUTES 10u
 #define UPDATE_RETRY_MAX_MINUTES 360u
+
+// DNS over TLS: what the board does not block goes encrypted to a public
+// resolver instead of the router. If none of the addresses answers, clients
+// get an error: queries never go out in the clear instead. 0: everything
+// goes to the router.
+#ifndef DNS_OVER_TLS
+#define DNS_OVER_TLS 1
+#endif
+// The resolver's addresses, tried in this order, and the name its
+// certificate must carry. Quad9 also refuses malicious names itself. Its
+// certificates come from DigiCert: another resolver may need its CA's root
+// in ca_roots.c.
+#define DOT_SERVER_IPS "9.9.9.9", "149.112.112.112"
+#define DOT_SERVER_NAME "dns.quad9.net"
+// These names always go to the router, which knows them: those without a
+// dot, these domains (add your router's) and what is under them, and the
+// reverse names of private addresses.
+#define LOCAL_DOMAINS \
+    "home.arpa", "lan", "home", "internal", "localdomain", "fritz.box", \
+    "local", "localhost"

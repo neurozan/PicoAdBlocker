@@ -178,6 +178,21 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
         assert(dns_protocol_read_u16(sf) == fwd.original_id);
         free(sf);
 
+        // Written again for DNS over TLS, it is the same question.
+        uint8_t *again = malloc(DNS_QUERY_MAX);
+        assert(again);
+        const size_t m = dns_engine_query(again, &fwd);
+        assert(m <= DNS_QUERY_MAX);
+        dns_question_t question;
+        dns_edns_t edns;
+        assert(dns_protocol_parse_question(again, m, &question));
+        assert(dns_protocol_question_fingerprint(&question) ==
+               fwd.fingerprint);
+        assert(dns_protocol_parse_edns_request(again, m, question.question_end,
+                                               &edns) == plan.edns.state);
+        assert(edns.dnssec_ok == plan.edns.dnssec_ok);
+        free(again);
+
         reply(&fwd, data + qlen, size - qlen, flags, reply_margin);
     }
     free(q);

@@ -20,7 +20,7 @@
 typedef enum {
     DNS_DROP = 0, // not a query: say nothing
     DNS_LOCAL,    // answer here (blocked, refused, error...)
-    DNS_FORWARD,  // ask the router
+    DNS_FORWARD,  // ask the resolver, or the router (plan.local_name)
 } dns_action_t;
 
 // What a query needs to be answered here or matched with its reply.
@@ -31,18 +31,22 @@ typedef struct {
     uint16_t original_id;
     uint16_t original_flags;
     uint64_t fingerprint;
+    uint16_t udp_limit; // the largest reply the client takes (TCP: any)
     bool filter_cname;
+    bool local_name;    // of the home network: only the router knows it
 } dns_plan_t;
 
 // What a forwarded query keeps until the reply comes. The Question goes
 // back in a SERVFAIL: resolvers (glibc) ignore an answer without it and
-// wait out their timeout.
+// wait out their timeout. It is also enough to write the query again, for
+// DNS over TLS.
 typedef struct {
     uint8_t meta;
     uint16_t upstream_id;
     uint16_t original_id;
     uint16_t original_flags;
     uint64_t fingerprint;
+    uint16_t udp_limit;
     uint16_t question_len;
     uint8_t question[DNS_QUESTION_MAX];
 } dns_forwarded_t;
@@ -97,8 +101,10 @@ dns_forwarded_t dns_engine_forwarded(const dns_plan_t *plan,
                                      uint16_t upstream_id);
 
 // Checks a reply from the router and, if a CNAME in it is blocked, turns
-// it into an NXDOMAIN. Counts it as a reply or as blocked. On PASS or BLOCKED, packet[0..*out_len) is ready for
-// the client. `truncated` means the reply was larger than the buffer.
+// it into an NXDOMAIN. Counts it as a reply or as blocked. On PASS or
+// BLOCKED, packet[0..*out_len) is ready for the client. `truncated` means
+// the reply was larger than the buffer; one larger than the client takes is
+// also answered with TC, so the client asks again over TCP.
 dns_reply_t dns_engine_reply(uint8_t *packet, size_t cap, size_t len,
                              const dns_forwarded_t *query, bool truncated,
                              uint32_t now_s, size_t *out_len);
@@ -108,6 +114,13 @@ dns_reply_t dns_engine_reply(uint8_t *packet, size_t cap, size_t len,
 #define DNS_SERVFAIL_MAX (DNS_PROTOCOL_HEADER_SIZE + DNS_QUESTION_MAX + 11u)
 size_t dns_engine_servfail(uint8_t *packet, size_t cap,
                            const dns_forwarded_t *query);
+
+// Writes the query for DNS over TLS: the client's Question and flags, and
+// if it used EDNS, an OPT with its DO bit. Other EDNS options, which can
+// tell clients apart (cookies, client subnet), stay here. At most
+// DNS_QUERY_MAX bytes.
+#define DNS_QUERY_MAX (DNS_PROTOCOL_HEADER_SIZE + DNS_QUESTION_MAX + 11u)
+size_t dns_engine_query(uint8_t *packet, const dns_forwarded_t *query);
 
 // Pauses filtering for `seconds` (0 resumes at once); pause_left is 0
 // while filtering.

@@ -66,7 +66,7 @@ typedef struct {
     size_t len;
 } flash_op_t;
 
-// Runs with interrupts off. flash_range_* run from RAM and turn XIP back
+// Runs with interrupts off and core 1 stopped. flash_range_* run from RAM and turn XIP back
 // on (and flush its cache) before they return.
 static void run_op(void *param)
 {
@@ -81,8 +81,8 @@ static void run_op(void *param)
 static void op(uint32_t offset, const uint8_t *data, size_t len)
 {
     flash_op_t args = {offset, data, len};
-    // Only fails if core 1 runs, which it never does; a write that went
-    // wrong shows in the CRCs.
+    // Cannot fail: core 1 is ready to be stopped since dot_start(). A write
+    // that went wrong shows in the CRCs.
     (void)flash_safe_execute(run_op, &args, UINT32_MAX);
 }
 

@@ -1,15 +1,17 @@
-// mbedTLS for one job: a TLS 1.2 client that downloads the list from
-// raw.githubusercontent.com and checks its certificate chain against
-// ca_roots.c.
+// mbedTLS for two TLS 1.2 clients: the list download from
+// raw.githubusercontent.com (https.c, on core 0) and DNS over TLS
+// (dot_tls.c, on core 1). Each checks the server's certificate chain
+// against its roots in ca_roots.c. There are no locks (no THREADING_C):
+// the two share no mbedTLS object.
 //
 // No clock on the board, so certificate dates are not checked
 // (MBEDTLS_HAVE_TIME_DATE is off); the chain, the host name and the use
 // the server's certificate allows (serverAuth) are.
 // Entropy comes from the RP2350's TRNG (pico_mbedtls's
-// mbedtls_hardware_poll). Memory comes from the C heap: the parsed roots
-// for good (https.c keeps its configuration), the record buffers only
-// while a download runs. lwIP's TLS layer keeps its own small structures
-// in lwIP's heap.
+// mbedtls_hardware_poll). Memory comes from the C heap, which the SDK
+// locks: the parsed roots and the DNS over TLS record buffers for good, the
+// download's record buffers only while it runs. lwIP's TLS layer keeps its
+// own small structures in lwIP's heap.
 #pragma once
 
 // Platform
@@ -35,6 +37,7 @@
 #define MBEDTLS_SHA384_C // ECDSA P-384 chains (ISRG X2, DigiCert G3, Sectigo E46)
 #define MBEDTLS_AES_C
 #define MBEDTLS_AES_FEWER_TABLES
+#define MBEDTLS_AES_ROM_TABLES // none to build at first use, by either core
 #define MBEDTLS_GCM_C // AES-GCM: what GitHub offers every TLS 1.2 client
 #define MBEDTLS_CIPHER_C
 
@@ -69,6 +72,7 @@
 #define MBEDTLS_SSL_PROTO_TLS1_2
 #define MBEDTLS_SSL_SERVER_NAME_INDICATION
 #define MBEDTLS_SSL_EXTENDED_MASTER_SECRET
+#define MBEDTLS_SSL_SESSION_TICKETS // quick reconnections to the resolver
 #define MBEDTLS_KEY_EXCHANGE_ECDHE_ECDSA_ENABLED
 #define MBEDTLS_KEY_EXCHANGE_ECDHE_RSA_ENABLED
 // Servers may send full 16 KiB records; what the client sends is small.

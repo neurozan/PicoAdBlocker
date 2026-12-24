@@ -1,6 +1,6 @@
 // The list in the flash: two copies (flash_layout.h), one in use and one
-// an update rebuilds. Everything runs on core 0; core 1 never runs, so a
-// write only has to stop interrupts.
+// an update rebuilds. Only core 0 uses it; a write stops core 1, which runs
+// from the same flash, and interrupts.
 #pragma once
 
 #include <stdbool.h>

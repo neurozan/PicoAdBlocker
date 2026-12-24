@@ -11,7 +11,9 @@
 
 #include "dns_engine.h"
 #include "dns_protocol.h"
+#include "dns_server.h"
 #include "dns_tcp.h"
+#include "dot.h"
 #include "list_build.h"
 #include "list_lookup.h"
 #include "list_verify.h"
@@ -43,6 +45,25 @@ uint32_t get_rand_32(void)
 {
     g_rand = g_rand * 1103515245u + 12345u;
     return g_rand >> 8;
+}
+
+// DNS over TLS is off in this build (tests/test_dot.py has it).
+uint16_t dns_server_new_id(bool dot)
+{
+    assert(!dot);
+    return (uint16_t)get_rand_32();
+}
+
+bool dot_wanted(void)
+{
+    abort();
+}
+
+void dot_timed_out(uint32_t sent_ms, uint32_t now_ms)
+{
+    (void)sent_ms;
+    (void)now_ms;
+    abort();
 }
 
 static void alive(const struct tcp_pcb *p)

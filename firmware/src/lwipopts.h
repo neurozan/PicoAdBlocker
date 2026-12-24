@@ -38,6 +38,10 @@
 // than one record stalls the download.
 #define TCP_WND (12 * TCP_MSS)
 #define TCP_SND_BUF (8 * TCP_MSS)
+// A lost packet goes again after 1 s (RFC 6298) until the connection has
+// measured its own time. lwIP's default, 3 s, is longer than dot.c waits for
+// a connection and than a query may take.
+#define LWIP_TCP_RTO_TIME 1000
 #define TCP_SND_QUEUELEN ((4 * (TCP_SND_BUF) + (TCP_MSS - 1)) / (TCP_MSS))
 
 #define LWIP_NETIF_HOSTNAME 1

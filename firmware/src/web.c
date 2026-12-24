@@ -3,14 +3,17 @@
 #include <stdarg.h>
 #include <stdio.h>
 #include <string.h>
+#include <unistd.h>
 
 #include "config.h"
 #include "dns_engine.h"
+#include "dot.h"
 #include "flash_store.h"
 #include "http_response.h"
 #include "lwip/tcp.h"
 #include "net.h"
 #include "pico/cyw43_arch.h"
+#include "pico/multicore.h"
 #include "secrets.h"
 #include "updater.h"
 #include "uptime.h"
@@ -23,7 +26,7 @@
 // main(). The deepest call is a certificate check of the list download,
 // inside lwIP inside the Wi-Fi driver; the page shows how deep the stack
 // has been, from a pattern web_start() leaves in the part not yet used.
-extern uint8_t __StackLimit[], __StackTop[];
+extern uint8_t __StackLimit[], __StackTop[], __bss_end__[];
 #define STACK_PATTERN 0xA5u
 #define STACK_SKIP 64u // the guard and a margin
 
@@ -139,6 +142,19 @@ static void add_page(text_t *t)
         (unsigned long)s->timeouts, (unsigned long)s->rejected_upstream,
         (unsigned long)s->errors);
 
+    const dot_status_t dot = dot_status();
+    if (DNS_OVER_TLS) {
+        static const char *const servers[] = {DOT_SERVER_IPS};
+        add(t, "Resolver    %s at %s, %s, %lu handshakes (last %lu ms), "
+               "%lu failed\n",
+            DOT_SERVER_NAME, servers[dot.server],
+            dot.connected ? "connected" : "idle",
+            (unsigned long)dot.handshakes, (unsigned long)dot.handshake_ms,
+            (unsigned long)dot.failures);
+    } else {
+        add(t, "Resolver    the router\n");
+    }
+
     struct netif *nif = &cyw43_state.netif[CYW43_ITF_STA];
     add(t, "Wi-Fi       \"%s\" %ld dBm, %s, router %s\n", WIFI_SSID,
         (long)net_rssi(), ip4addr_ntoa_r(netif_ip4_addr(nif), a, sizeof a),
@@ -148,8 +164,17 @@ static void add_page(text_t *t)
     while (*low == STACK_PATTERN) {
         ++low;
     }
-    add(t, "Stack       at most %u of %u bytes used\n\n",
-        (unsigned)(__StackTop - low), (unsigned)(__StackTop - __StackLimit));
+    add(t, "Stack       at most %u of %u bytes used, core 1 %u of %u\n",
+        (unsigned)(__StackTop - low), (unsigned)(__StackTop - __StackLimit),
+        dot.stack_used, dot.stack_size);
+    // How far malloc() has grown it. sbrk(0) writes its pointer back, so core
+    // 1, which may be growing the heap, is stopped meanwhile.
+    multicore_lockout_start_blocking();
+    const uint8_t *heap_top = sbrk(0);
+    multicore_lockout_end_blocking();
+    add(t, "Heap        at most %u of %u bytes used\n\n",
+        (unsigned)(heap_top - __bss_end__),
+        (unsigned)(__StackLimit - __bss_end__));
 
     add(t, "Recently blocked, newest first\n");
     const dns_blocked_t *e = dns_engine_recent(0);

@@ -10,7 +10,7 @@ include(pico_sdk_import.cmake)
 
 project(picoadblocker C CXX ASM)
 set(CMAKE_C_STANDARD 11)
-set(PICOADBLOCKER_VERSION "0.7.0" CACHE STRING "Firmware version")
+set(PICOADBLOCKER_VERSION "0.8.1-dot" CACHE STRING "Firmware version")
 
 pico_sdk_init()
 
@@ -21,6 +21,8 @@ add_executable(picoadblocker
     src/net.c
     src/dns_server.c
     src/dns_tcp.c
+    src/dot.c
+    src/dot_tls.c
     src/dns_engine.c
     src/dns_protocol.c
     src/flash_store.c
@@ -42,12 +44,10 @@ target_compile_definitions(picoadblocker PRIVATE
     PICOADBLOCKER_VERSION="${PICOADBLOCKER_VERSION}"
     CYW43_HOST_NAME="picoadblocker"
     # The 4 KiB scratch bank Y for the core 0 stack. Bank X below it is the
-    # core 1 stack, which never runs: main() moves the stack limit to its
-    # bottom, for 8 KiB with a guard (PICO_USE_STACK_GUARDS would put the
-    # guard at 4 KiB).
+    # SDK's default core 1 stack, not used (dot.c has its own): main() moves
+    # the stack limit to its bottom, for 8 KiB with a guard
+    # (PICO_USE_STACK_GUARDS would put the guard at 4 KiB).
     PICO_STACK_SIZE=0x1000
-    # Core 1 never runs, so writing the flash only has to stop interrupts.
-    PICO_FLASH_ASSUME_CORE1_SAFE=1
 )
 target_link_libraries(picoadblocker
     pico_stdlib
@@ -55,6 +55,7 @@ target_link_libraries(picoadblocker
     pico_lwip_mbedtls
     pico_mbedtls
     pico_flash
+    pico_multicore
     pico_rand
     hardware_flash
     hardware_watchdog

@@ -5,7 +5,9 @@
 #include <string.h>
 
 #include "dns_engine.h"
+#include "config.h"
 #include "dns_tcp.h"
+#include "dot.h"
 #include "lwip/netif.h"
 #include "lwip/pbuf.h"
 #include "lwip/udp.h"
@@ -14,10 +16,11 @@
 
 #define DNS_PORT 53
 #define PENDING_COUNT 64
-#define DNS_TIMEOUT_MS 2500u
 
 typedef struct {
     bool used;
+    bool dot;      // for DNS over TLS, not for the router
+    bool dot_sent; // on the present connection
     dns_forwarded_t query;
     ip_addr_t client;
     u16_t client_port;
@@ -70,10 +73,11 @@ static void reply_servfail(const pending_t *p)
     }
 }
 
-static pending_t *find_pending(uint16_t id)
+static pending_t *find_pending(uint16_t id, bool dot)
 {
     for (size_t i = 0; i < PENDING_COUNT; ++i) {
-        if (s_pending[i].used && s_pending[i].query.upstream_id == id) {
+        if (s_pending[i].used && s_pending[i].dot == dot &&
+            s_pending[i].query.upstream_id == id) {
             return &s_pending[i];
         }
     }
@@ -90,14 +94,14 @@ static pending_t *free_pending(void)
     return NULL;
 }
 
-// A random ID that no query in flight uses, from the RP2350's TRNG. At
-// most 64 of 65536 are taken, so the first try nearly always does.
-static uint16_t new_upstream_id(void)
+// From the RP2350's TRNG. At most 65 of 65536 are taken (the UDP queries and
+// the TCP client's), so the first try nearly always does.
+uint16_t dns_server_new_id(bool dot)
 {
     uint16_t id;
     do {
         id = (uint16_t)get_rand_32();
-    } while (find_pending(id));
+    } while (find_pending(id, dot) || (dot && dns_tcp_dot_id(id)));
     return id;
 }
 
@@ -130,16 +134,17 @@ static void on_client(void *arg, struct udp_pcb *pcb, struct pbuf *p,
     }
 
     pending_t *slot = free_pending();
+    const bool dot = DNS_OVER_TLS && !plan.local_name;
     ip_addr_t router;
-    if (!slot || !upstream_addr(&router)) {
+    if (!slot || !(dot ? dot_wanted() : upstream_addr(&router))) {
         ++dns_engine_stats()->errors;
         plan.rcode = DNS_PROTOCOL_RCODE_SERVFAIL;
         reply_local(addr, port, len, &plan);
         return;
     }
-    const uint16_t id = new_upstream_id();
+    const uint16_t id = dns_server_new_id(dot);
     dns_protocol_write_u16(s_buf, id);
-    if (!send_to(s_upstream, &router, DNS_PORT, s_buf, len)) {
+    if (!dot && !send_to(s_upstream, &router, DNS_PORT, s_buf, len)) {
         ++dns_engine_stats()->errors;
         dns_protocol_write_u16(s_buf, plan.original_id);
         plan.rcode = DNS_PROTOCOL_RCODE_SERVFAIL;
@@ -148,12 +153,43 @@ static void on_client(void *arg, struct udp_pcb *pcb, struct pbuf *p,
     }
     *slot = (pending_t){
         .used = true,
+        .dot = dot,
         .query = dns_engine_forwarded(&plan, s_buf, id),
         .client_port = port,
         .expires_ms = uptime_ms() + DNS_TIMEOUT_MS,
     };
     ip_addr_copy(slot->client, *addr);
     ++dns_engine_stats()->forwarded;
+}
+
+// Answers the client of `slot` with the reply in packet[0..len), if it is
+// one.
+static void on_reply(pending_t *slot, uint8_t *packet, size_t cap, size_t len,
+                     bool truncated)
+{
+    size_t out = 0;
+    const dns_reply_t result =
+        slot ? dns_engine_reply(packet, cap, len, &slot->query, truncated,
+                                uptime_s(), &out)
+             : DNS_REPLY_REJECTED;
+    dns_stats_t *stats = dns_engine_stats();
+    switch (result) {
+    case DNS_REPLY_REJECTED:
+        ++stats->rejected_upstream;
+        return;
+    case DNS_REPLY_MALFORMED:
+        ++stats->rejected_upstream;
+        reply_servfail(slot);
+        break;
+    case DNS_REPLY_PASS:
+    case DNS_REPLY_BLOCKED:
+        if (!send_to(s_clients, &slot->client, slot->client_port, packet,
+                     out)) {
+            ++stats->errors;
+        }
+        break;
+    }
+    slot->used = false;
 }
 
 static void on_upstream(void *arg, struct udp_pcb *pcb, struct pbuf *p,
@@ -174,48 +210,88 @@ static void on_upstream(void *arg, struct udp_pcb *pcb, struct pbuf *p,
     pbuf_free(p);
 
     pending_t *slot = len >= DNS_PROTOCOL_HEADER_SIZE
-        ? find_pending(dns_protocol_read_u16(s_buf))
+        ? find_pending(dns_protocol_read_u16(s_buf), false)
         : NULL;
-    size_t out = 0;
-    const dns_reply_t result =
-        slot ? dns_engine_reply(s_buf, sizeof s_buf, len, &slot->query,
-                                truncated, uptime_s(), &out)
-             : DNS_REPLY_REJECTED;
-    dns_stats_t *stats = dns_engine_stats();
-    switch (result) {
-    case DNS_REPLY_REJECTED:
-        ++stats->rejected_upstream;
-        return;
-    case DNS_REPLY_MALFORMED:
-        ++stats->rejected_upstream;
-        reply_servfail(slot);
-        break;
-    case DNS_REPLY_PASS:
-    case DNS_REPLY_BLOCKED:
-        if (!send_to(s_clients, &slot->client, slot->client_port, s_buf,
-                     out)) {
-            ++stats->errors;
-        }
-        break;
-    }
-    slot->used = false;
+    on_reply(slot, s_buf, sizeof s_buf, len, truncated);
 }
 
-void dns_server_poll(uint32_t now)
+// ---- DNS over TLS (dot.h), for the UDP clients here and the TCP one ---------
+
+static size_t dot_next(uint8_t *msg)
 {
+    for (size_t i = 0; i < PENDING_COUNT; ++i) {
+        pending_t *p = &s_pending[i];
+        if (p->used && p->dot && !p->dot_sent) {
+            p->dot_sent = true;
+            return dns_engine_query(msg, &p->query);
+        }
+    }
+    return dns_tcp_dot_next(msg);
+}
+
+static void dot_reply(uint16_t id, uint8_t *msg, size_t len, size_t at,
+                      size_t total)
+{
+    if (dns_tcp_dot_reply(id, msg, len, at, total) || at > 0) {
+        return; // the TCP client's, or the rest of a reply already used
+    }
+    on_reply(find_pending(id, true), msg, DNS_PROTOCOL_MAX_UDP_PACKET, len,
+             len < total);
+}
+
+static void dot_unsend(void)
+{
+    bool waiting = dns_tcp_dot_unsend();
+    for (size_t i = 0; i < PENDING_COUNT; ++i) {
+        pending_t *p = &s_pending[i];
+        if (p->used && p->dot) {
+            p->dot_sent = false;
+            waiting = true;
+        }
+    }
+    if (waiting) {
+        dot_wanted();
+    }
+}
+
+static void dot_fail(void)
+{
+    for (size_t i = 0; i < PENDING_COUNT; ++i) {
+        pending_t *p = &s_pending[i];
+        if (p->used && p->dot) {
+            ++dns_engine_stats()->errors;
+            reply_servfail(p);
+            p->used = false;
+        }
+    }
+    dns_tcp_dot_fail();
+}
+
+bool dns_server_poll(uint32_t now)
+{
+    dot_read(now); // before the deadlines: a reply that is here counts
     for (size_t i = 0; i < PENDING_COUNT; ++i) {
         pending_t *p = &s_pending[i];
         if (p->used && (int32_t)(now - p->expires_ms) >= 0) {
             ++dns_engine_stats()->timeouts;
             reply_servfail(p);
             p->used = false;
+            if (p->dot_sent) {
+                dot_timed_out(p->expires_ms - DNS_TIMEOUT_MS, now);
+            }
         }
     }
     dns_tcp_poll(now);
+    return dot_poll(now);
 }
 
-void dns_server_start(void)
+bool dns_server_start(void)
 {
+    static const dot_handler_t dot = {dot_next, dot_reply, dot_unsend,
+                                      dot_fail};
+    if (!dot_start(&dot)) {
+        return false;
+    }
     // Only at boot, with nothing else bound yet: these do not fail. A
     // random source port as well as random IDs makes forged replies much
     // harder to land.
@@ -228,4 +304,5 @@ void dns_server_start(void)
     udp_recv(s_upstream, on_upstream, NULL);
     dns_tcp_start();
     printf("dns: listening on port 53\n");
+    return true;
 }

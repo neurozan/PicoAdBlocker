@@ -3,22 +3,18 @@
 #include <stdio.h>
 #include <string.h>
 
+#include "config.h"
 #include "list_lookup.h"
 
 #define META_FILTER_CNAME 0x01u
 #define META_EDNS_V0 0x02u
 #define META_EDNS_DO 0x04u
 
-typedef struct {
-    dns_blocked_t entry;
-    uint64_t seq; // orders entries; zero marks a free slot (never wraps)
-} recent_slot_t;
-
 static const uint8_t *s_list; // NULL: no list yet
 static uint32_t s_pause_until; // uptime second; filtering resumes then
 static dns_stats_t s_stats;
-static recent_slot_t s_recent[DNS_RECENT_COUNT];
-static uint64_t s_recent_seq;
+static dns_blocked_t s_recent[DNS_RECENT_COUNT]; // newest first
+static size_t s_recent_count;
 
 void dns_engine_set_list(const uint8_t *copy)
 {
@@ -39,54 +35,72 @@ static bool in_zone(const char *domain, const char *zone)
            (n == z || domain[n - z - 1u] == '.');
 }
 
+// Names of the home network: without a dot, under LOCAL_DOMAINS, or the
+// reverse name of an address that is not public (RFC 6303).
+static bool is_local_name(const char *domain)
+{
+    static const char *const domains[] = {LOCAL_DOMAINS};
+    static const char *const reverse[] = {
+        "10.in-addr.arpa", "127.in-addr.arpa", "254.169.in-addr.arpa",
+        "168.192.in-addr.arpa", "16.172.in-addr.arpa", "17.172.in-addr.arpa",
+        "18.172.in-addr.arpa", "19.172.in-addr.arpa", "20.172.in-addr.arpa",
+        "21.172.in-addr.arpa", "22.172.in-addr.arpa", "23.172.in-addr.arpa",
+        "24.172.in-addr.arpa", "25.172.in-addr.arpa", "26.172.in-addr.arpa",
+        "27.172.in-addr.arpa", "28.172.in-addr.arpa", "29.172.in-addr.arpa",
+        "30.172.in-addr.arpa", "31.172.in-addr.arpa",
+        "c.f.ip6.arpa", "d.f.ip6.arpa", // fc00::/7, unique local
+        "8.e.f.ip6.arpa", "9.e.f.ip6.arpa", "a.e.f.ip6.arpa", "b.e.f.ip6.arpa",
+        "0.in-addr.arpa", "255.255.255.255.in-addr.arpa",
+        // ::1 and ::
+        "1.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.ip6.arpa",
+        "0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.ip6.arpa",
+    };
+    if (domain[0] != '\0' && !strchr(domain, '.')) {
+        return true;
+    }
+    for (size_t i = 0; i < sizeof domains / sizeof domains[0]; ++i) {
+        if (in_zone(domain, domains[i])) {
+            return true;
+        }
+    }
+    for (size_t i = 0; in_zone(domain, "arpa") &&
+                       i < sizeof reverse / sizeof reverse[0]; ++i) {
+        if (in_zone(domain, reverse[i])) {
+            return true;
+        }
+    }
+    return false;
+}
+
 // `cname`: the listed CNAME target behind a block, or "" for a direct one.
 static void note_blocked(const char *domain, const char *cname,
                          uint32_t now_s)
 {
-    recent_slot_t *slot = NULL;
-    recent_slot_t *oldest = &s_recent[0];
-    for (size_t i = 0; i < DNS_RECENT_COUNT; ++i) {
-        recent_slot_t *candidate = &s_recent[i];
-        if (candidate->seq != 0u &&
-            strcmp(candidate->entry.domain, domain) == 0) {
-            slot = candidate;
-            break;
-        }
-        if (candidate->seq < oldest->seq) {
-            oldest = candidate; // a free slot (seq 0) is always the oldest
+    size_t i = 0;
+    while (i < s_recent_count && strcmp(s_recent[i].domain, domain) != 0) {
+        ++i;
+    }
+    dns_blocked_t entry = {0};
+    if (i < s_recent_count) {
+        entry = s_recent[i];
+    } else {
+        snprintf(entry.domain, sizeof entry.domain, "%s", domain);
+        if (s_recent_count < DNS_RECENT_COUNT) {
+            ++s_recent_count;
+        } else {
+            --i; // the oldest gives way
         }
     }
-    if (!slot) {
-        slot = oldest;
-        memset(&slot->entry, 0, sizeof slot->entry);
-        strncpy(slot->entry.domain, domain, sizeof slot->entry.domain - 1u);
-    }
-    ++slot->entry.hits;
-    slot->entry.last_seen_s = now_s;
-    snprintf(slot->entry.cname, sizeof slot->entry.cname, "%s", cname);
-    slot->seq = ++s_recent_seq;
+    ++entry.hits;
+    entry.last_seen_s = now_s;
+    snprintf(entry.cname, sizeof entry.cname, "%s", cname);
+    memmove(&s_recent[1], &s_recent[0], i * sizeof s_recent[0]);
+    s_recent[0] = entry;
 }
 
 const dns_blocked_t *dns_engine_recent(size_t i)
 {
-    // Walk down from the newest; fifty entries, so a scan per step is fine.
-    uint64_t newer_than = UINT64_MAX;
-    const recent_slot_t *found = NULL;
-    for (size_t step = 0; step <= i; ++step) {
-        found = NULL;
-        for (size_t k = 0; k < DNS_RECENT_COUNT; ++k) {
-            const recent_slot_t *c = &s_recent[k];
-            if (c->seq != 0u && c->seq < newer_than &&
-                (!found || c->seq > found->seq)) {
-                found = c;
-            }
-        }
-        if (!found) {
-            return NULL;
-        }
-        newer_than = found->seq;
-    }
-    return &found->entry;
+    return i < s_recent_count ? &s_recent[i] : NULL;
 }
 
 uint32_t dns_engine_pause_left(uint32_t now_s)
@@ -156,8 +170,15 @@ dns_action_t dns_engine_plan(uint8_t *packet, size_t len, bool tcp,
         plan->rcode = DNS_PROTOCOL_RCODE_REFUSED;
         return DNS_LOCAL;
     }
+    plan->udp_limit = tcp ? UINT16_MAX : DNS_PROTOCOL_MIN_UDP_PAYLOAD;
     if (!tcp && edns == DNS_EDNS_V0) {
         dns_protocol_clamp_edns_udp_payload(packet, question.question_end);
+        // The OPT's CLASS: after its root name and its type.
+        const uint16_t size =
+            dns_protocol_read_u16(packet + question.question_end + 3u);
+        if (size > plan->udp_limit) {
+            plan->udp_limit = size;
+        }
     }
 
     // No designated encrypted resolver here: the special zone gets no
@@ -177,6 +198,7 @@ dns_action_t dns_engine_plan(uint8_t *packet, size_t len, bool tcp,
 
     plan->fingerprint = dns_protocol_question_fingerprint(&question);
     plan->filter_cname = filter;
+    plan->local_name = is_local_name(question.domain);
     return DNS_FORWARD;
 }
 
@@ -213,6 +235,7 @@ dns_forwarded_t dns_engine_forwarded(const dns_plan_t *plan,
         .original_id = plan->original_id,
         .original_flags = plan->original_flags,
         .fingerprint = plan->fingerprint,
+        .udp_limit = plan->udp_limit,
     };
     // A parsed Question: at most a 255-byte name plus type and class.
     f.question_len = (uint16_t)(plan->question_end - DNS_PROTOCOL_HEADER_SIZE);
@@ -249,12 +272,14 @@ dns_reply_t dns_engine_reply(uint8_t *packet, size_t cap, size_t len,
                                                 &question)) {
         return DNS_REPLY_REJECTED;
     }
-    // A reply cut short, here (too big for the buffer) or by the router
-    // (TC), is never relayed: its records may be partial and the CNAME
-    // check does not read them. The client gets the Question with TC and
-    // asks again over TCP, so the reply must at least carry the Question.
+    // A reply cut short, here (too big for the buffer or for the client) or
+    // by the upstream (TC), is never relayed: its records may be partial and
+    // the CNAME check does not read them. The client gets the Question with
+    // TC and asks again over TCP, so the reply must at least carry the
+    // Question.
     // (dns_tcp.c refuses TC=1 before it gets here.)
-    truncated = truncated || (flags & DNS_PROTOCOL_FLAG_TC) != 0;
+    truncated = truncated || len > query->udp_limit ||
+                (flags & DNS_PROTOCOL_FLAG_TC) != 0;
     if (truncated && question.question_end == 0u) {
         return DNS_REPLY_REJECTED;
     }
@@ -318,6 +343,29 @@ size_t dns_engine_servfail(uint8_t *packet, size_t cap,
         packet, cap, len, len, DNS_PROTOCOL_RCODE_SERVFAIL, &edns);
 }
 
+size_t dns_engine_query(uint8_t *packet, const dns_forwarded_t *query)
+{
+    size_t len = DNS_PROTOCOL_HEADER_SIZE + query->question_len;
+    memset(packet, 0, DNS_PROTOCOL_HEADER_SIZE);
+    dns_protocol_write_u16(packet, query->upstream_id);
+    dns_protocol_write_u16(packet + 2, query->original_flags);
+    dns_protocol_write_u16(packet + 4, 1u); // QDCOUNT
+    memcpy(packet + DNS_PROTOCOL_HEADER_SIZE, query->question,
+           query->question_len);
+    if (query->meta & META_EDNS_V0) {
+        uint8_t *opt = packet + len;
+        dns_protocol_write_u16(packet + 10, 1u); // ARCOUNT
+        memset(opt, 0, 11u); // root name, extended RCODE, version 0, no data
+        dns_protocol_write_u16(opt + 1, DNS_PROTOCOL_TYPE_OPT);
+        dns_protocol_write_u16(opt + 3, DNS_PROTOCOL_MAX_EDNS_UDP_PAYLOAD);
+        if (query->meta & META_EDNS_DO) {
+            opt[7] = 0x80u;
+        }
+        len += 11u;
+    }
+    return len;
+}
+
 dns_stats_t *dns_engine_stats(void)
 {
     return &s_stats;
@@ -329,5 +377,5 @@ void dns_engine_reset(void)
     s_pause_until = 0;
     memset(&s_stats, 0, sizeof s_stats);
     memset(s_recent, 0, sizeof s_recent);
-    s_recent_seq = 0;
+    s_recent_count = 0;
 }

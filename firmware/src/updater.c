@@ -21,8 +21,8 @@ static uint32_t s_retry_min = UPDATE_RETRY_MINUTES; // after the next failure
 static void finish(bool ok, const char *result)
 {
     const uint32_t now = uptime_s();
-    // A failure before any data erased and wrote nothing, and the next try
-    // will not either: 10 minutes. One after data backs off (config.h).
+    // A failure before any data wrote nothing, so the next try has nothing to
+    // erase: 10 minutes. One after data backs off (config.h).
     uint32_t retry_min = UPDATE_RETRY_MINUTES;
     if (ok) {
         s_retry_min = UPDATE_RETRY_MINUTES;

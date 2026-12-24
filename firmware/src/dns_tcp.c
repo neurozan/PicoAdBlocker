@@ -4,6 +4,8 @@
 //   CONNECT  connecting to the router
 //   SEND     sending it the query (again on each poll if lwIP had no room)
 //   REPLY    reading its reply
+//   DOT_WAIT, DOT_REPLY  the same three over TLS, where dot.c has the
+//            connection: not yet sent, and sent
 //   WRITE    sending the answer; then READ again
 //
 // A connection carries its queries one after another, answered in order:
@@ -22,20 +24,30 @@
 #include <stdio.h>
 #include <string.h>
 
+#include "config.h"
 #include "dns_engine.h"
+#include "dns_server.h"
+#include "dot.h"
 #include "lwip/netif.h"
 #include "lwip/pbuf.h"
 #include "lwip/tcp.h"
-#include "pico/rand.h"
 #include "uptime.h"
 
 #define DNS_PORT 53
 #define FRAME_MAX (2u + 65535u)
 #define IDLE_MS 2000u          // to receive a whole query, or the next
-#define UPSTREAM_MS 2500u      // for the router to answer
 #define WRITE_MS 10000u        // to send an answer
 
-typedef enum { T_IDLE, T_READ, T_CONNECT, T_SEND, T_REPLY, T_WRITE } state_t;
+typedef enum {
+    T_IDLE,
+    T_READ,
+    T_CONNECT,
+    T_SEND,
+    T_REPLY,
+    T_DOT_WAIT,
+    T_DOT_REPLY,
+    T_WRITE,
+} state_t;
 
 static uint8_t s_frame[FRAME_MAX];
 static uint8_t s_next[512]; // client bytes that came while busy
@@ -275,11 +287,21 @@ static void on_up_err(void *arg, err_t err)
 
 static void forward(const dns_plan_t *plan, size_t len)
 {
-    const uint16_t id = (uint16_t)get_rand_32();
+    const bool dot = DNS_OVER_TLS && !plan->local_name;
+    const uint16_t id = dns_server_new_id(dot);
     dns_protocol_write_u16(s_frame + 2, id);
     s_query = dns_engine_forwarded(plan, s_frame + 2, id);
+    s_deadline = uptime_ms() + DNS_TIMEOUT_MS; // for all the steps
+    if (dot) {
+        s_state = T_DOT_WAIT;
+        if (dot_wanted()) {
+            ++dns_engine_stats()->forwarded;
+        } else {
+            dns_tcp_dot_fail();
+        }
+        return;
+    }
     s_state = T_CONNECT;
-    s_deadline = uptime_ms() + UPSTREAM_MS; // for all three steps
     s_out = 2u + len;
     s_sent = 0;
 
@@ -298,6 +320,54 @@ static void forward(const dns_plan_t *plan, size_t len)
     tcp_sent(s_up, on_up_sent);
     tcp_err(s_up, on_up_err);
     if (tcp_connect(s_up, &router, DNS_PORT, on_up_connected) != ERR_OK) {
+        ++dns_engine_stats()->errors;
+        answer_servfail();
+    }
+}
+
+size_t dns_tcp_dot_next(uint8_t *msg)
+{
+    if (s_state != T_DOT_WAIT) {
+        return 0;
+    }
+    s_state = T_DOT_REPLY;
+    return dns_engine_query(msg, &s_query);
+}
+
+bool dns_tcp_dot_id(uint16_t id)
+{
+    return (s_state == T_DOT_WAIT || s_state == T_DOT_REPLY) &&
+           s_query.upstream_id == id;
+}
+
+bool dns_tcp_dot_reply(uint16_t id, const uint8_t *msg, size_t len, size_t at,
+                       size_t total)
+{
+    if (s_state != T_DOT_REPLY || !dns_tcp_dot_id(id)) {
+        return false;
+    }
+    if (at == 0) {
+        dns_protocol_write_u16(s_frame, (uint16_t)total);
+        s_have = 2;
+    }
+    take(msg, len);
+    if (whole()) {
+        reply_received();
+    }
+    return true;
+}
+
+bool dns_tcp_dot_unsend(void)
+{
+    if (s_state == T_DOT_REPLY) {
+        s_state = T_DOT_WAIT;
+    }
+    return s_state == T_DOT_WAIT;
+}
+
+void dns_tcp_dot_fail(void)
+{
+    if (s_state == T_DOT_WAIT) {
         ++dns_engine_stats()->errors;
         answer_servfail();
     }
@@ -454,9 +524,17 @@ void dns_tcp_poll(uint32_t now)
     case T_CONNECT:
     case T_SEND:
     case T_REPLY:
+    case T_DOT_WAIT:
+    case T_DOT_REPLY: {
+        const bool dot_sent = s_state == T_DOT_REPLY;
+        const uint32_t asked = s_deadline - DNS_TIMEOUT_MS;
         ++dns_engine_stats()->timeouts;
         answer_servfail();
+        if (dot_sent) {
+            dot_timed_out(asked, now);
+        }
         break;
+    }
     case T_WRITE: // the client does not take the answer
         ++dns_engine_stats()->errors;
         end_session(false);

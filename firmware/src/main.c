@@ -1,10 +1,10 @@
 // PicoAdBlocker for the Raspberry Pi Pico 2 W.
 //
-// Everything runs on core 0, in one event loop: the Wi-Fi driver and lwIP
-// (polled, no RTOS), DNS, the list updates, the status page, the button
-// and the watchdog. The list is read in place from the flash. Core 1 never
-// runs: lwIP lives on one core, and while a sector is written no core can
-// read the flash, so a second core would only add locking.
+// Core 0 runs one event loop: the Wi-Fi driver and lwIP (polled, no RTOS),
+// DNS, the list updates, the status page, the button and the watchdog. The
+// list is read in place from the flash. Core 1 runs only the encryption of
+// DNS over TLS (dot_tls.c), on memory: the network and the flash stay on
+// core 0, which stops core 1 whenever the flash cannot be read.
 //
 //   LED on            protecting
 //   LED slow blink    paused (press BOOTSEL to pause 15 min or resume)
@@ -31,7 +31,7 @@ _Static_assert(sizeof WIFI_PASSWORD - 1 == 0 ||
                (sizeof WIFI_PASSWORD - 1 >= 8 && sizeof WIFI_PASSWORD - 1 <= 63),
                "WIFI_PASSWORD must be 8 to 63 characters, or \"\" if open");
 _Static_assert(sizeof WIFI_COUNTRY - 1 == 2,
-               "WIFI_COUNTRY must be two capital letters, e.g. \"PT\"");
+               "WIFI_COUNTRY must be two letters, in capitals, e.g. \"PT\"");
 
 #define WATCHDOG_MS 8000u
 #define LOOP_MAX_SLEEP_MS 50u
@@ -87,9 +87,9 @@ extern uint8_t __StackLimit[];
 
 int main(void)
 {
-    // Core 1 never runs, so its bank joins the stack. Past this limit the
-    // core faults (and the watchdog restarts the board) instead of
-    // overwriting memory.
+    // Core 1 has a stack of its own (dot.c), so its bank joins this one.
+    // Past this limit the core faults (and the watchdog restarts the board)
+    // instead of overwriting memory.
     __asm volatile("msr msplim, %0" : : "r"(__StackLimit));
     stdio_init_all();
     watchdog_enable(WATCHDOG_MS, true);
@@ -106,18 +106,25 @@ int main(void)
     }
 
     net_start(WIFI_SSID, WIFI_PASSWORD);
-    dns_server_start();
+    if (!dns_server_start()) {
+        printf("dns: out of memory\n");
+        for (;;) {
+            tight_loop_contents(); // the watchdog restarts us
+        }
+    }
     web_start();
 
     for (;;) {
         cyw43_arch_poll();
         const uint32_t now = uptime_ms();
         net_poll(now);
-        dns_server_poll(now);
+        const bool alive = dns_server_poll(now);
         const bool busy = updater_poll(now);
         button_poll(now);
         led_poll(now);
-        watchdog_update();
+        if (alive) {
+            watchdog_update();
+        }
         if (!busy) {
             cyw43_arch_wait_for_work_until(
                 make_timeout_time_ms(LOOP_MAX_SLEEP_MS));

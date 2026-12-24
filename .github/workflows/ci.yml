@@ -13,5 +13,7 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v7
+      - name: mbedTLS
+        run: git clone -q --depth 1 -b mbedtls-3.6.8 https://github.com/Mbed-TLS/mbedtls.git "$RUNNER_TEMP/mbedtls"
       - name: Tests
-        run: make test
+        run: make -j4 test MBEDTLS_PATH="$RUNNER_TEMP/mbedtls"
