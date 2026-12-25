@@ -39,7 +39,12 @@ typedef struct {
     uint32_t dropped; // names whose sector was full
     uint16_t count[LIST_SECTOR_COUNT]; // keys per sector
     uint32_t crc[LIST_SECTOR_COUNT];   // of the sector's keys so far
-    uint8_t page[LIST_SECTOR_COUNT][LIST_BUILD_PAGE]; // being filled
+    // Once list_build_end has flushed the pages, the firmware can reuse
+    // their storage for the header. Both buffers are word-aligned.
+    union {
+        _Alignas(4) uint8_t page[LIST_SECTOR_COUNT][LIST_BUILD_PAGE];
+        _Alignas(4) uint8_t header[LIST_SECTOR_SIZE];
+    };
     size_t line_len; // the line being read; > LIST_BUILD_LINE_MAX if too long
     char line[LIST_BUILD_LINE_MAX];
 } list_build_t;

@@ -37,10 +37,9 @@ bool list_copy_valid(const uint8_t *copy)
 
 int list_newer_copy(const uint8_t *a, const uint8_t *b)
 {
-    // The newer header first; the other copy is read through only if the
-    // newer one is damaged.
-    const int first = header_valid(b) &&
-                      (!header_valid(a) || list_rd32(b + 4) > list_rd32(a + 4));
+    // Sequence numbers only choose the order. Even if one is corrupt,
+    // list_copy_valid checks the whole header before using any count.
+    const int first = list_rd32(b + 4) > list_rd32(a + 4);
     const uint8_t *const copies[2] = {a, b};
     if (list_copy_valid(copies[first])) {
         return first;

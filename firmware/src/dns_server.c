@@ -18,13 +18,13 @@
 #define PENDING_COUNT 64
 
 typedef struct {
+    dns_forwarded_t query;
+    ip_addr_t client;
+    uint32_t expires_ms;
+    u16_t client_port;
     bool used;
     bool dot;      // for DNS over TLS, not for the router
     bool dot_sent; // on the present connection
-    dns_forwarded_t query;
-    ip_addr_t client;
-    u16_t client_port;
-    uint32_t expires_ms;
 } pending_t;
 
 static uint8_t s_buf[DNS_PROTOCOL_MAX_UDP_PACKET];

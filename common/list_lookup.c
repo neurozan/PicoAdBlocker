@@ -10,9 +10,11 @@ bool list_contains_hash(const uint8_t *copy, uint64_t hash)
     // (3 KiB through XIP, a fraction of a millisecond).
     const uint8_t *entry = list_data(copy, index);
     const uint8_t *end = entry + list_count(copy, index) * LIST_ENTRY_SIZE;
-    const uint64_t key = list_key_of(hash);
+    // Test the low word first. Only a match needs the fifth byte.
+    const uint32_t low = (uint32_t)hash;
+    const uint8_t high = (uint8_t)(hash >> 32);
     for (; entry < end; entry += LIST_ENTRY_SIZE) {
-        if (list_rd40(entry) == key) {
+        if (list_rd32(entry) == low && entry[4] == high) {
             return true;
         }
     }

@@ -69,9 +69,9 @@ typedef struct {
 } dns_stats_t;
 
 typedef struct {
-    char domain[DNS_PROTOCOL_MAX_NAME_TEXT + 1u];
     uint32_t hits;
     uint32_t last_seen_s;
+    char domain[DNS_PROTOCOL_MAX_NAME_TEXT + 1u];
     // For a block found in the reply's CNAME chain: the listed name that
     // caused it. Empty for a direct block.
     char cname[DNS_PROTOCOL_MAX_NAME_TEXT + 1u];

@@ -128,7 +128,9 @@ uint32_t flash_store_next_seq(void)
 bool flash_store_commit(const uint8_t *header)
 {
     const int c = target();
-    op(s_offset[c], header, LIST_SECTOR_SIZE);
+    // Leave the unused pages of the erased header sector untouched.
+    const size_t pages = (LIST_HEADER_SIZE + FLASH_PAGE_SIZE - 1u) / FLASH_PAGE_SIZE;
+    op(s_offset[c], header, pages * FLASH_PAGE_SIZE);
     // This header, and every data sector as written: a flash that took
     // nothing would still hold the older valid copy here. If any is wrong
     // the old copy stays in use, now and after a restart, and the next

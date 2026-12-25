@@ -8,7 +8,6 @@
 void list_build_begin(list_build_t *b, list_build_write_t write)
 {
     memset(b, 0, sizeof *b);
-    memset(b->page, 0xff, sizeof b->page);
     b->write = write;
 }
 
@@ -35,7 +34,6 @@ static void add_name(list_build_t *b, const char *name, size_t len)
         b->page[s][pos] = entry[i];
         if (pos == LIST_BUILD_PAGE - 1u) {
             b->write(s, at + i - pos, b->page[s]);
-            memset(b->page[s], 0xff, LIST_BUILD_PAGE);
         }
     }
 }
@@ -78,7 +76,7 @@ static bool parse_version(const char *p, const char *end, uint64_t *out)
 // A domain of two labels or more, each 1 to 63 of a-z 0-9 - _, at most
 // 253 bytes, with an optional trailing dot; uppercase is lowered. Anything
 // else is skipped.
-static void take_name(list_build_t *b, const char *p, size_t len)
+static void take_name(list_build_t *b, char *p, size_t len)
 {
     if (len > 0 && p[len - 1] == '.') {
         --len;
@@ -86,13 +84,14 @@ static void take_name(list_build_t *b, const char *p, size_t len)
     if (len == 0 || len > 253) {
         return;
     }
-    char name[253];
+    // Normalize the completed line in place. It is discarded after parsing.
     size_t label = 0;
     bool dotted = false;
     for (size_t i = 0; i < len; ++i) {
         char c = p[i];
         if (c >= 'A' && c <= 'Z') {
             c = (char)(c - 'A' + 'a');
+            p[i] = c;
         }
         if (c == '.') {
             if (label == 0) {
@@ -108,16 +107,15 @@ static void take_name(list_build_t *b, const char *p, size_t len)
         } else {
             return;
         }
-        name[i] = c;
     }
     if (label > 0 && dotted) {
-        add_name(b, name, len);
+        add_name(b, p, len);
     }
 }
 
 static void take_line(list_build_t *b)
 {
-    const char *p = b->line;
+    char *p = b->line;
     const char *end = b->line + b->line_len;
     while (p < end && is_space(*p)) {
         ++p;
@@ -163,8 +161,11 @@ void list_build_end(list_build_t *b)
     b->line_len = 0;
     for (unsigned s = 0; s < LIST_SECTOR_COUNT; ++s) {
         const size_t used = (size_t)b->count[s] * LIST_ENTRY_SIZE;
-        if (used % LIST_BUILD_PAGE != 0) {
-            b->write(s, used - used % LIST_BUILD_PAGE, b->page[s]);
+        const size_t tail = used % LIST_BUILD_PAGE;
+        if (tail != 0) {
+            // Full pages overwrite every byte. Only the last needs padding.
+            memset(b->page[s] + tail, 0xff, LIST_BUILD_PAGE - tail);
+            b->write(s, used - tail, b->page[s]);
         }
     }
 }

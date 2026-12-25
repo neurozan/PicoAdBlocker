@@ -10,8 +10,6 @@
 #include "uptime.h"
 
 static list_build_t s_build; // about 110 KiB: a page per sector; counts too
-// Written to the flash from here: word-aligned, like the builder's pages.
-static uint8_t s_header[LIST_SECTOR_SIZE] __attribute__((aligned(4)));
 static update_state_t s_state;
 static const char *s_result; // of the last update, NULL before the first
 static bool s_ok;
@@ -63,8 +61,8 @@ static void on_done(void *ctx, https_result_t result)
         return;
     }
     list_build_end(&s_build);
-    list_build_header(&s_build, flash_store_next_seq(), s_header);
-    if (flash_store_commit(s_header)) {
+    list_build_header(&s_build, flash_store_next_seq(), s_build.header);
+    if (flash_store_commit(s_build.header)) {
         finish(true, "ok");
     } else {
         finish(false, "the flash did not take the list");

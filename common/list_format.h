@@ -66,11 +66,6 @@ static inline uint32_t list_rd32(const uint8_t *p)
            ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
 }
 
-static inline uint64_t list_rd40(const uint8_t *p)
-{
-    return (uint64_t)list_rd32(p) | ((uint64_t)p[4] << 32);
-}
-
 static inline uint64_t list_rd64(const uint8_t *p)
 {
     return (uint64_t)list_rd32(p) | ((uint64_t)list_rd32(p + 4) << 32);
