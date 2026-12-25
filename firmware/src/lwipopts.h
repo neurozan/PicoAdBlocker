@@ -34,9 +34,10 @@
 
 #define TCP_MSS 1460
 // A TLS record (up to 16 KiB) is decrypted only once it is all here, and
-// lwIP opens the window again only for decrypted bytes: a window smaller
-// than one record stalls the download.
-#define TCP_WND (12 * TCP_MSS)
+// lwIP opens the window again only for decrypted bytes, and only in steps
+// (TCP_WND_UPDATE_THRESHOLD): with less than a record and a step, the server
+// can be left waiting for room that is never announced. https.c checks it.
+#define TCP_WND (16 * TCP_MSS)
 #define TCP_SND_BUF (8 * TCP_MSS)
 // A lost packet goes again after 1 s (RFC 6298) until the connection has
 // measured its own time. lwIP's default, 3 s, is longer than dot.c waits for
