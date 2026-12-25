@@ -14,10 +14,12 @@
 
 #define IDLE_TIMEOUT_MS 20000u // without any progress
 
-// A whole record must fit in the TCP window (lwipopts.h): 5 bytes of header,
-// 8 of explicit nonce and 16 of tag around the content, with AES-GCM.
-_Static_assert(TCP_WND >= MBEDTLS_SSL_IN_CONTENT_LEN + 29,
-               "TCP_WND must hold a whole TLS record");
+// A whole record and a window update must fit in the TCP window (lwipopts.h):
+// 5 bytes of header, 8 of explicit nonce and 16 of tag around the content,
+// with AES-GCM.
+_Static_assert(TCP_WND >= MBEDTLS_SSL_IN_CONTENT_LEN + 29 +
+                              TCP_WND_UPDATE_THRESHOLD,
+               "TCP_WND must hold a whole TLS record and a window update");
 
 static const char k_request[] = "GET " LIST_PATH " HTTP/1.1\r\n"
                                 "Host: " LIST_HOST "\r\n"
